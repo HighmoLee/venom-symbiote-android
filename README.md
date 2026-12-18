@@ -14,7 +14,7 @@
 > 行为、小模型、美术表现与文案设计归功于原作者 nongxl。
 >
 > **本项目由 AI 编程助手（DeepSeek Harness）生成**，人类作者负责需求、真机验证与发布决定。
-> **已在真实 Android 手机上验证**：Sony Xperia 1 V（XQ-DQ72，Android 17 / API 37，1644×3840 原生分辨率）上跑通原生分辨率渲染、触摸、IMU、麦克风、震动、存档、半透明悬浮调试台、前台保活与 LLM 往返（用本地假端点验证）。
+> **已在真实 Android 手机上验证**：Sony Xperia 1 V（XQ-DQ72，Android 17 / API 37，1644×3840）、RedMagic 12 Pro+（NX819J，Android 17 / API 37，1216×2688）上跑通原生分辨率渲染、通用视口、横竖屏旋转、悬浮调试台、桌宠形态与前台保活；OPPO Find N2（PGU110，Android 16）验证了 ColorOS 主题图标兼容。LLM 往返用本地假端点和真实请求都验证过。
 >
 > 喜欢它请先给原项目点 Star：<https://github.com/nongxl/venom_esp32>。
 
@@ -147,6 +147,7 @@ keyPassword=***
 - 所有设置都在 `venom_settings` 中，API Key 明文存在应用私有 SharedPreferences，不上传到除你填的 URL 以外的任何地方；应用没有统计/遥测。
 - **v1.5.1 外观**：面板更通透（面板 α176 + section α22，整体约 72% 不透明，比原来约 95% 更能透出后方毒液/壁纸），尺寸收小为横屏 550dp 宽×90% 高、竖屏 90%×70%。
 - **v1.5.2 图标修复（OPPO ColorOS 等单色/主题图标）**：之前 `<monochrome>` 误用了 24dp 的通知小图标，ColorOS 单色图标模式把它放大裁切后变成奇怪色块；新增正确的 108dp `ic_launcher_monochrome` 自适应层（与前景同画布/同位置/同大小），并把 manifest 加上 `roundIcon`。已在 OPPO Find N2（PGU110，Android 16）主题图标模式下验证恢复正常毒液剪影。
+- **RedMagic 12 Pro+ 真机验证（v1.5.2）**：`initial viewport 1216x2688 rotation=0` → `logical 258x570, device 1216x2688, scale 4.713x4.716`，游戏内 fps≈120；强制旋转到横屏后 `viewport change: 2688x1216 landscape=true` → `logical 570x258, device 2688x1216, exportStep=2`，画面/调试台正常；按 Home 自动进入桌宠并显示正确像素图标。测试后 `accelerometer_rotation=1 / user_rotation=0` 已恢复。
 
 ### 桌宠形态（Plan A）
 

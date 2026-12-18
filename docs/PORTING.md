@@ -409,3 +409,19 @@
   - 同步更新了 `android-prep/icons/make_pixel_adaptive.py`（生成 monochrome 图层并替换 XML 引用），以后重新生成不会退回旧图。
 - **验证**：OPPO Find N2 重装 v1.5.2 后在 ColorOS 主题图标模式下，图标显示为深灰圆角方形 + 正常毒液剪影（标签「毒液共生体」），不再是色块；`aapt2 dump badging` versionCode=15 / versionName=1.5.2。X1V 已断开，未重测，但普通自适应图标 foreground/background 未改动，只替换了 monochrome 层和 roundIcon。
 - 版本 v1.5.2 / versionCode 15。
+
+#### v1.5.2 真机验证补充：RedMagic 12 Pro+（NX819J，Android 17，1216×2688）
+
+- 该机 ROM 的包安装器（`ZswPackageInstallerServiceImpl`）默认阻止 adb 安装：`adb install -r` 报
+  `SecurityException: Caller has no access to session -1` / log `disallow adb install`。在开发者选项把
+  「监控 ADB 安装应用」（使用 ADB 安装应用时需用户确认）打开后，`adb install -r` 输出 `Success`；
+  `dumpsys package` 确认 versionCode=15 / versionName=1.5.2。
+- 竖屏首启：`initial viewport 1216x2688 rotation=0`、`Venom engine ready: logical 258x570, device 1216x2688,
+  scale 4.713x4.716`、`VenomMain window bounds=Rect(0,0-1216,2688)`；`I/venom dbg ... fps=120.1/120.4` → 游戏内渲染正常。
+- 强制 `user_rotation=1` 旋转：`VenomMain viewport change: 2688x1216 landscape=true rotation=1`；
+  `viewport 2688x1216 -> landscape: logical 570x258, device 2688x1216, scale 4.716x4.713, exportStep=2`；
+  截图 2688×1216 画面/调试台边缘标签正常。随后恢复 `user_rotation=0`、`accelerometer_rotation=1`，确认 `display.rotation=0`。
+- 按 Home（`KEYCODE_HOME`）自动进桌宠：`VenomDesktop: desktop pet mode entered`；焦点
+  `com.zte.mifavor.launcher/...QuickstepLauncher`；`VenomDesktopDraw/Touch` 窗口存在；桌面截图显示正确像素图标、
+  桌宠本体叠在壁纸上、Toast「桌宠形态已开启」正常。打开 MainActivity 返回后 `desktop pet mode exited`、overlay mentions=0。
+- 该机有系统游戏助手悬浮球（位于屏幕右侧），属于系统自己的 UI，与本应用 overlay 无关。
