@@ -19,11 +19,15 @@ class MainActivity : Activity() {
     }
 
     private lateinit var gameView: GameView
+    private lateinit var console: ConsoleOverlay
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         LlmWorker.init(applicationContext)
         NativeBridge.nativeInit(filesDir.absolutePath)
+        // Restore the last theme picked in the debug console (default: design blue).
+        val savedTheme = getSharedPreferences("venom_settings", MODE_PRIVATE).getInt("theme", 0)
+        NativeBridge.nativeSetTheme(savedTheme)
 
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         applyNativeSize()
@@ -32,6 +36,11 @@ class MainActivity : Activity() {
         gameView = GameView(this)
         root.addView(gameView, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        console = ConsoleOverlay(this, gameView)
+        console.visibility = android.view.View.VISIBLE
+        root.addView(console, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        gameView.onOpenConsole = { console.toggle() }
         setContentView(root)
         enterImmersive()
 
@@ -65,20 +74,22 @@ class MainActivity : Activity() {
         if (intent.hasExtra("theme")) {
             val theme = intent.getIntExtra("theme", 0)
             window.decorView.postDelayed({
-                var guard = 0
-                while (NativeBridge.nativeTheme() != theme && guard++ < 8) NativeBridge.nativeNextTheme()
+                NativeBridge.nativeSetTheme(theme)
+                getSharedPreferences("venom_settings", MODE_PRIVATE).edit()
+                    .putInt("theme", theme).apply()
             }, 350)
         }
-        if (intent.getBooleanExtra("settings", false)) {
+        if (intent.getBooleanExtra("settings", false) || intent.getBooleanExtra("console", false)) {
             window.decorView.postDelayed({
-                startActivity(Intent(this, SettingsActivity::class.java))
-            }, 500)
+                console.show()
+            }, 350)
         }
         intent.removeExtra("demo")
         intent.removeExtra("impact")
         intent.removeExtra("hud")
         intent.removeExtra("theme")
         intent.removeExtra("settings")
+        intent.removeExtra("console")
     }
 
     private fun enterImmersive() {
@@ -166,7 +177,14 @@ class MainActivity : Activity() {
         if (hasFocus) enterImmersive()
     }
 
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        if (this::console.isInitialized && console.handleBack()) return
+        super.onBackPressed()
+    }
+
     override fun onDestroy() {
+        if (this::console.isInitialized) console.dispose()
         AudioReader.stop()
         try {
             NativeBridge.nativeShutdown()

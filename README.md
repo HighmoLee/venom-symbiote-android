@@ -14,7 +14,7 @@
 > 行为、小模型、美术表现与文案设计归功于原作者 nongxl。
 >
 > **本项目由 AI 编程助手（DeepSeek Harness）生成**，人类作者负责需求、真机验证与发布决定。
-> **已在真实 Android 手机上验证**：Sony Xperia 1 V（XQ-DQ72，Android 17 / API 37，1644×3840 原生分辨率）上跑通原生分辨率渲染、触摸、IMU、麦克风、震动、存档、设置页、前台保活与 LLM 往返（用本地假端点验证）。
+> **已在真实 Android 手机上验证**：Sony Xperia 1 V（XQ-DQ72，Android 17 / API 37，1644×3840 原生分辨率）上跑通原生分辨率渲染、触摸、IMU、麦克风、震动、存档、半透明悬浮调试台、前台保活与 LLM 往返（用本地假端点验证）。
 >
 > 喜欢它请先给原项目点 Star：<https://github.com/nongxl/venom_esp32>。
 
@@ -22,9 +22,9 @@
 |---|---|
 | <img src="docs/screenshots/hud-swing.png" width="280"> | <img src="docs/screenshots/crawl.png" width="280"> |
 
-| 设置页（程序化 UI） |
+| 半透明悬浮调试台（CRT 绿） |
 |---|
-| <img src="docs/screenshots/settings.png" width="280"> |
+| <img src="docs/screenshots/console.png" width="280"> |
 
 ## 这是什么
 
@@ -35,8 +35,8 @@
 - **流体身体 / 触手 / 眼睛 / 小虫生态**：与上游相同的标量场、骨架动力学、捕食、睡觉、悬挂、翻滚等状态机；
 - **感知**：加速度计（甩飞、眩晕、敲击、倒置）、麦克风（8 kHz 16-bit 麦克风块 → 5 频段 Goertzel + dB 自适应底噪）、触觉反馈（6 种上游震动模式 → Android `VibrationEffect` 近似）；
 - **记忆**：与上游相同的 `VEN2` 状态结构体（生理、8 维驱动、关系、小模型长期记忆 EMA），每 90 秒按变化阈值落盘到应用私有文件；
-- **母星共鸣 LLM**：沿用上游 126445dc 的"母星"提示词与解析语义（`notes` + `expression_urge` / `resentment_delta` / `trust_delta`），HTTPS 由 Kotlin 异步执行；未配置 Key 或请求失败时自动本地独白回退，网络/DNS 失败后 30 秒自动重试，设置页 `LLM:` 行会显示最近一次请求状态；
-- **Android 化**：沉浸式全屏、`FLAG_KEEP_SCREEN_ON`、前台服务常驻通知、30 秒无操作自动降亮 + 首次触摸只唤醒、应用内设置页替代 `WebConfigPortal`。
+- **母星共鸣 LLM**：沿用上游 126445dc 的"母星"提示词与解析语义（`notes` + `expression_urge` / `resentment_delta` / `trust_delta`），HTTPS 由 Kotlin 异步执行；未配置 Key 或请求失败时自动本地独白回退，网络/DNS 失败后 30 秒自动重试，悬浮调试台的 `LLM` 状态会显示最近一次请求状态；
+- **Android 化**：沉浸式全屏、`FLAG_KEEP_SCREEN_ON`、前台服务常驻通知、30 秒无操作自动降亮 + 首次触摸只唤醒、应用内 **CRT 绿半透明悬浮调试台** 替代 `WebConfigPortal`（可拖动、可贴边收起）。
 
 ## 与上游的关系 / 移植范围
 
@@ -46,7 +46,7 @@
 | 画布逻辑坐标 | `SCREEN_W=240, SCREEN_H=135` | **`SCREEN_W=240, SCREEN_H=561`**（240×561 × 6.85 ≈ 1644×3840，保持 240 宽的尺度，实体尺寸/常量原样沿用） |
 | 显示后端 | M5GFX `M5Canvas` | `app/src/main/cpp/shim/m5gfx_shim.h`：直接写入 1644×3840 RGB565，所有图元按原生像素绘制 |
 | 平台服务 | M5Unified（Display/Imu/Mic/Speaker/Power） | Kotlin（View + Bitmap、SensorManager、AudioRecord、VibratorManager、WindowManager） |
-| 设置 | `ConfigManager` + `WebConfigPortal`（53 KB 网页配网） | **未移植**；用 Android 设置页（API 地址 / Key / 模型名 / 启用开关 + 动作测试按钮）替代 |
+| 设置 | `ConfigManager` + `WebConfigPortal`（53 KB 网页配网） | **未移植**；用游戏内半透明悬浮调试台替代（参考 ESP-Mosaico 网页调试台的 CRT 绿配色与分区布局） |
 | LLM 传输 | WiFi + HTTPS + FreeRTOS 任务 | 注入式传输：C++ 组装请求 → JNI 回调 Kotlin → 后台线程 HTTPS → JNI 回填 |
 | 存档 | `Preferences` 命名空间 `venom_state` / key `blob` | 同名同布局的 `SavedVenomState` 结构体 → `filesDir/venom_state.bin` |
 | 主循环 | Arduino `loop()` + `delay(2)` | Kotlin `View.onDraw` + `postInvalidateOnAnimation()`，约 100–120 fps 实测 |
@@ -122,19 +122,26 @@ keyPassword=***
 | 单指长按约 0.6 s | 切换 HUD 模式（0→1→2→0）**并修复屏幕**（reset 裂纹/破洞/花屏/触手穿屏/撞击物理），对应上游 BtnB |
 | **双指轻点** | 触发一次撞击测试（jolt + agitation + ImpactPhysics，对应上游 BtnA） |
 | **三指轻点** | 切换背景主题（设计蓝 → 纯黑 → 暗灰 → 霓虹紫） |
-| **四指轻点** | 打开设置/动作测试页 |
-| 通知栏「设置」按钮 | 打开设置/动作测试页 |
+| **四指轻点** | 打开/收起 悬浮调试台 |
+| 通知栏「调试台」按钮 | 打开悬浮调试台 |
 | 摇动 / 甩动 / 倒置 / 敲击机身 | IMU 感知（与上游 main.cpp 的 shake/sling/dizzy/IMU tap 分类一致） |
 
 > 双指/三指/四指轻点仅改变 `pointerCount`，不需要按住；三指以上瞬间抬起即可。
 
-### 设置页
+### 悬浮调试台
 
-- **母星共鸣（LLM）**：OpenAI 兼容 `chat/completions` 的 URL、API Key、模型名、启用开关。**内置 DeepSeek 预设**：点一下「DeepSeek」自动填 `https://api.deepseek.com/chat/completions` + `deepseek-chat`；另有 `deepseek-reasoner`（推理模型）快捷按钮，以及「智谱 GLM」「自定义」预设和「打开 DeepSeek 开放平台 → 申请 API Key」链接。默认配置仍是上游内置的智谱 `https://open.bigmodel.cn/api/paas/v4/chat/completions` / `GLM-4.7-Flash`；请求 JSON 的 `model` 字段会被替换为你选的模型名。预设会保存到 `venom_settings` 的 `llm_provider`。
-- 状态：当前状态名、是否睡眠、能量、FPS、麦克风 dB、最新独白；
-- 动作测试：切换 HUD / 修复屏幕、撞击测试、切换主题、生成小虫、演示 crawl / swing / roll / sleep；
-- 每次请求节流与上游一致：普通 ≥20 分钟，强制事件 ≥10 分钟；清醒每 30 分钟 / 睡眠每 45 分钟检查一次；首次有传输时约开机 20 秒提前拉一次（方便观察）。
-- API Key 存在应用私有的 `SharedPreferences`（`venom_settings`）里，明文存储、不上传到除你填的 URL 以外的任何地方。应用本身没有统计/遥测。
+参考 ESP-Mosaico 网页调试端的 CRT 终端风格做的 **游戏内半透明悬浮窗**（不是系统级悬浮窗，不需要额外权限）：
+
+- **收起态**：只在屏幕右侧留一条细长的绿色「● 调试台」贴边标签；点一下展开。
+- **展开态**：半透明深色圆角面板盖在游戏画面上（能透出背后的共生体），顶部是标题栏，**按住标题栏可拖动**；右上角「收起 ▸」贴边隐藏；返回键也是收起。
+- **VITAL SIGNS / 生命体征**：状态+实时 fps、麦克风 dB、LLM 状态、网络在线/离线、当前主题徽章；下方显示能量、睡眠、小模型情绪/欲望/行为、当前模型、LLM 最近一次请求结果、最新心声。
+- **BEHAVIOUR / 行为注入**：12 个上游演示动作按钮 — 潜行 CRAWL / 蠕动 CREEP / 荡摆 SWING / 玩球 BALL / 窥视 PEEK / 休眠 SLEEP / 弹跳 BOUNCE / 翻滚 ROLL / 倒挂 BAT / 捕尘 DUST / 激怒 IRRITATE / 触碰应激 STIM；「喂一条心声」输入框 → 注入渲染器意识心流。
+- **HUNT / 捕食**：投放虫子、长舌 TONGUE、触手 TENTACLE、粘液 MUCUS（forceHunt 直接指定捕食动作）。
+- **LLM / 母星共鸣**：与旧设置页相同的配置项，全部搬进悬浮窗 — OpenAI 兼容 URL、API Key、模型名、启用开关、智谱 GLM / **DeepSeek** / 自定义预设、`deepseek-chat` / `deepseek-reasoner` 快捷选择、「保存设置」、「申请 DeepSeek Key ↗」链接。
+  - 默认配置仍是上游内置的智谱 `https://open.bigmodel.cn/api/paas/v4/chat/completions` / `GLM-4.7-Flash`；请求 JSON 的 `model` 字段会被替换为你选的模型名；预设保存到 `venom_settings` 的 `llm_provider`。
+  - 每次请求节流与上游一致：普通 ≥20 分钟，强制事件 ≥10 分钟；清醒每 30 分钟 / 睡眠每 45 分钟检查一次；首次有传输时约开机 20 秒提前拉一次（方便观察）。
+- **DEBUG / 调试**：切换 HUD·修复屏幕、换主题、吐爱心 / 问号 / 音符 / 晕圈符号、撞击测试、问模型一次（强制立刻发起 LLM 请求并绕过节流）、麦克风开关、**主题快捷切换（设计蓝 / 纯黑 / 暗灰 / 霓虹紫，会保存到 prefs）**。
+- 所有设置都在 `venom_settings` 中，API Key 明文存在应用私有 SharedPreferences，不上传到除你填的 URL 以外的任何地方；应用没有统计/遥测。
 
 ### adb 调试钩子（可选）
 
@@ -144,6 +151,7 @@ keyPassword=***
 adb shell am start -n com.highmolee.venomsymbiote/.MainActivity --es demo swing
 adb shell am start -n com.highmolee.venomsymbiote/.MainActivity --ei hud 1
 adb shell am start -n com.highmolee.venomsymbiote/.MainActivity --ez settings true
+adb shell am start -n com.highmolee.venomsymbiote/.MainActivity --ez console true
 adb shell am start -n com.highmolee.venomsymbiote/.MainActivity --ez impact true
 adb shell am start -n com.highmolee.venomsymbiote/.MainActivity --ei theme 1
 ```
@@ -163,7 +171,7 @@ app/
     LlmWorker.kt          # 后台 HTTPS 母星共鸣
     AudioReader.kt        # AudioRecord 8kHz（或 48k→抽取）→ 原生 DSP
     VenomService.kt       # 前台常驻通知服务
-    SettingsActivity.kt   # 设置 + 动作测试（纯代码 UI）
+    ConsoleOverlay.kt     # CRT 绿半透明悬浮调试台（拖动 / 贴边 / 全部分区）
   src/main/cpp/
     CMakeLists.txt        # NDK 构建（arm64-v8a，c++_static）
     venom_bridge.h/.cpp   # Android host harness（对应上游 main.cpp 的 update/draw 顺序）
@@ -182,7 +190,7 @@ dist/                     # 预编译已签名 release APK
 2. 上游的新系统阈值（裂纹/破洞/花屏/触手）是按 240×135 量纲调的，本移植只做了坐标居中与缩放适配，**没有逐项重新标定**；个别触发频率/视觉尺寸与上游实机可能不同。
 3. 身体/触手边缘仍是上游的格点 metaball 渲染（原生像素光栅化的实心块状）；HUD/中文为 5×7 与 12×12 点阵字体（非矢量/抗锯齿字体）。
 4. 小模型推理、per-frame CPU 光栅化在 8 Gen 2 上约 100–120 fps；低端机/持续高负载发热未测。
-5. 上游的 `WebConfigPortal`（网页配网、Web 控制台、串口命令、截图串口）未移植；对应功能由设置页/Intent extra 取代。
+5. 上游的 `WebConfigPortal`（网页配网、Web 控制台、串口命令、截图串口）未移植；对应功能由悬浮调试台/Intent extra 取代。
 6. `sendScreenshotSerial()`、串口调试命令、`M5.Speaker`（上游 setup 只设了音量，没有实际播放逻辑）等硬件专属路径不参与编译或为空实现。
 7. 麦克风 8 kHz 采集在测试机上由 AudioRecord 直接支持；若设备不支持会自动回退到 48 kHz 并 6:1 下采样（已有代码路径，但非测试机未验证）。
 8. LLM 只用本地假端点验证过完整往返（请求 JSON、模型名替换、HTTP 响应解析、`notes` 回填），未用真实付费 API Key 实测；模型质量取决于你选的端点。

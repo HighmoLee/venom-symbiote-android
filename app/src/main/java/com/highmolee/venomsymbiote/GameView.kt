@@ -56,6 +56,8 @@ class GameView(context: Context) : View(context), SensorEventListener {
     @Volatile var ax = 0f
     @Volatile var ay = 1f
     @Volatile var az = 0f
+    /** Set by MainActivity: four-finger tap toggles the floating console. */
+    var onOpenConsole: (() -> Unit)? = null
 
     private val handler = Handler(Looper.getMainLooper())
     private var downX = 0f
@@ -279,10 +281,7 @@ class GameView(context: Context) : View(context), SensorEventListener {
                     when {
                         multi == 2 -> NativeBridge.nativeTriggerImpactTest()
                         multi == 3 -> NativeBridge.nativeNextTheme()
-                        else -> context.startActivity(
-                            android.content.Intent(context, SettingsActivity::class.java)
-                                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                        )
+                        else -> onOpenConsole?.invoke()
                     }
                     tapCount = 0
                     pendingTap = false

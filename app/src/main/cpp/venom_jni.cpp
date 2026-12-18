@@ -138,6 +138,50 @@ Java_com_highmolee_venomsymbiote_NativeBridge_nativeTriggerImpactTest(JNIEnv *, 
 }
 
 extern "C" JNIEXPORT void JNICALL
+Java_com_highmolee_venomsymbiote_NativeBridge_nativeSetTheme(JNIEnv *, jobject, jint theme)
+{
+    venom_set_theme(theme);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_highmolee_venomsymbiote_NativeBridge_nativeEmitSymbol(JNIEnv *env, jobject, jstring type)
+{
+    const char *s = env->GetStringUTFChars(type, nullptr);
+    if (s) {
+        venom_emit_symbol(s);
+        env->ReleaseStringUTFChars(type, s);
+    }
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_highmolee_venomsymbiote_NativeBridge_nativeFeedEcho(JNIEnv *env, jobject, jstring text)
+{
+    const char *s = env->GetStringUTFChars(text, nullptr);
+    if (s) {
+        venom_feed_echo(s);
+        env->ReleaseStringUTFChars(text, s);
+    }
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_highmolee_venomsymbiote_NativeBridge_nativeHunt(JNIEnv *, jobject, jint action)
+{
+    venom_hunt(action);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_highmolee_venomsymbiote_NativeBridge_nativeLlmRequestNow(JNIEnv *, jobject)
+{
+    venom_llm_request_now();
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_highmolee_venomsymbiote_NativeBridge_nativeStimContact(JNIEnv *, jobject)
+{
+    venom_stim_contact();
+}
+
+extern "C" JNIEXPORT void JNICALL
 Java_com_highmolee_venomsymbiote_NativeBridge_nativeDemo(JNIEnv *env, jobject, jstring action)
 {
     const char *s = env->GetStringUTFChars(action, nullptr);
@@ -209,6 +253,24 @@ extern "C" JNIEXPORT jint JNICALL
 Java_com_highmolee_venomsymbiote_NativeBridge_nativeSleeping(JNIEnv *, jobject)
 {
     return venom_sleeping();
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_highmolee_venomsymbiote_NativeBridge_nativeStudentEmotion(JNIEnv *, jobject)
+{
+    return venom_student_emotion();
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_highmolee_venomsymbiote_NativeBridge_nativeStudentDesire(JNIEnv *, jobject)
+{
+    return venom_student_desire();
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_highmolee_venomsymbiote_NativeBridge_nativeStudentBehavior(JNIEnv *, jobject)
+{
+    return venom_student_behavior();
 }
 
 extern "C" JNIEXPORT jint JNICALL

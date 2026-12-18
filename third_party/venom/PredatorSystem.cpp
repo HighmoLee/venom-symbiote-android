@@ -111,6 +111,31 @@ void PredatorSystem::cancelHunt(SkeletonSystem *skeleton, PreyBugSystem *bugs) {
     if (skeleton) skeleton->clearPullTarget();
 }
 
+void PredatorSystem::forceHunt(HuntAction action, PreyBugSystem &bugs, const SkeletonSystem &skeleton) {
+    float hx = 0.0f, hy = 0.0f;
+    skeleton.getHeadPos(hx, hy);
+    float bx = 0.0f, by = 0.0f;
+    BugState state = BUG_FREE;
+    const int idx = bugs.getNearestBug(hx, hy, bx, by, state);
+    if (idx < 0) return;
+    hunt.active = true;
+    hunt.action = action;
+    hunt.phase = PHASE_SHOOT;
+    hunt.target_bug_idx = idx;
+    hunt.timer = 0.0f;
+    hunt.observe_duration = 1.5f;
+    hunt.start_x = hx;
+    hunt.start_y = hy;
+    hunt.target_x = bx;
+    hunt.target_y = by;
+    hunt.tip_x = hx;
+    hunt.tip_y = hy;
+    hunt.progress = 0.0f;
+    hunt.trail_spawn_timer = 0.0f;
+    hunt.saliva_spray_timer = 0.0f;
+    hunt.is_reserve_snare = false;
+}
+
 bool PredatorSystem::tryTriggerHunt(PreyBugSystem &bugs, const SkeletonSystem &skeleton, const PhysiologySystem &physiology) {
     if (hunt.active) return false;
 

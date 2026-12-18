@@ -59,6 +59,12 @@ public:
 
     void setTransport(LLMTransport transport) { transport_ = transport; }
     bool hasTransport() const { return transport_ != nullptr; }
+    /* Debug console: forget the throttle so the next scheduled request goes out now. */
+    void forceNextRequest()
+    {
+        last_request_s_ = clock_s_ - 100000.0f;
+        backoff_until_s_ = -1000.0f;
+    }
 
     /* Upstream cadence: awake 30 min, asleep 45 min. The hard internal throttle
      * is 20 min normally and 10 min for forced events. */

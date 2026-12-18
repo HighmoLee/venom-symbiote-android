@@ -34,7 +34,11 @@ class VenomService : Service() {
         }
         val pi = PendingIntent.getActivity(this, 0, open,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val settings = Intent(this, SettingsActivity::class.java)
+        val settings = Intent(this, MainActivity::class.java).apply {
+            action = "com.highmolee.venomsymbiote.OPEN_CONSOLE"
+            putExtra("console", true)
+            addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
         val settingsPi = PendingIntent.getActivity(this, 1, settings,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
@@ -46,7 +50,7 @@ class VenomService : Service() {
             .setContentIntent(pi)
             .addAction(Notification.Action.Builder(
                 android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_stat_venom),
-                "设置", settingsPi).build())
+                "调试台", settingsPi).build())
             .setOngoing(true)
             .setCategory(Notification.CATEGORY_SERVICE)
             .build()

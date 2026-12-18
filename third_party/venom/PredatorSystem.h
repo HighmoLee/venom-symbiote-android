@@ -78,6 +78,8 @@ public:
 
     // 触发自主捕食 (接收生理饥饿度与储备粮判定)
     bool tryTriggerHunt(PreyBugSystem &bugs, const SkeletonSystem &skeleton, const PhysiologySystem &physiology);
+    // 调试台：用指定捕食动作（长舌/触手/粘液）直接开始一次捕食
+    void forceHunt(HuntAction action, PreyBugSystem &bugs, const SkeletonSystem &skeleton);
     void cancelHunt(SkeletonSystem *skeleton = nullptr, PreyBugSystem *bugs = nullptr);
 
     bool isHunting() const { return hunt.active; }

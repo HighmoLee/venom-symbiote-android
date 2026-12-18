@@ -212,6 +212,7 @@ static std::mutex g_llm_reply_mutex;
 static bool g_llm_reply_ready = false;
 static bool g_llm_reply_ok = false;
 static std::string g_llm_reply_body;
+static std::atomic<bool> g_llm_force_now{false};
 
 /* --------------------------------- audio ---------------------------------- */
 void venom_push_audio(const int16_t *samples, int count)
@@ -526,6 +527,12 @@ int venom_tick(float dt_in, float ax, float ay, float az)
     }
     g_llm_timer += dt;
     const bool is_sleeping = s_ai.isSleeping();
+    if (g_llm_force_now.exchange(false)) {
+        /* Debug console "问模型一次": clear the throttle and run the normal
+         * request path on this very frame. */
+        s_llm.forceNextRequest();
+        g_llm_timer = s_llm.intervalFor(is_sleeping);
+    }
     if (g_llm_timer >= s_llm.intervalFor(is_sleeping)) {
         g_llm_timer = 0.0f;
         const VenomStudentOutput &stu_out = s_ai.getStudentNet().getLastOutput();
@@ -735,6 +742,13 @@ void venom_toggle_hud_and_repair(void)
 int venom_hud_mode(void) { return s_renderer.getHUDMode(); }
 void venom_next_theme(void) { s_renderer.nextTheme(); }
 int venom_theme(void) { return (int)s_renderer.getTheme(); }
+void venom_set_theme(int theme)
+{
+    if (!s_inited) return;
+    if (theme < 0) theme = 0;
+    if (theme >= (int)THEME_COUNT) theme = (int)THEME_COUNT - 1;
+    s_renderer.setTheme((BackgroundTheme)theme);
+}
 
 void venom_trigger_impact_test(void)
 {
@@ -758,6 +772,56 @@ void venom_demo(const char *action)
 void venom_spawn_bug(void)
 {
     if (s_inited) s_bugs.spawnBugImmediate();
+}
+
+void venom_emit_symbol(const char *type)
+{
+    if (!s_inited || !type) return;
+    float hx, hy;
+    s_skeleton.getHeadPos(hx, hy);
+    float tx = std::max(45.0f, std::min((float)SCREEN_W - 45.0f, hx));
+    float ty = std::max(45.0f, std::min((float)SCREEN_H - 45.0f, hy - 50.0f));
+    s_symbols.trigger(String(type), tx, ty, hx, hy);
+    s_skeleton.triggerLocalBleb(0, 1.4f);
+    ev(VENOM_EV_NOTE);
+}
+
+void venom_feed_echo(const char *text)
+{
+    if (!text) return;
+    /* Same shape the model reply uses, so the normal consciousness pipeline
+     * (relationship deltas, renderer mind-echo) consumes it unchanged. */
+    std::string body = "{\"notes\":\"";
+    for (const char *c = text; *c && body.size() < 600; ++c) {
+        if (*c == '"' || *c == '\\') body += '\\';
+        if (*c == '\n' || *c == '\r') continue;
+        body += *c;
+    }
+    body += "\"}";
+    venom_llm_apply_reply(body.c_str());
+}
+
+void venom_hunt(int action)
+{
+    if (!s_inited) return;
+    if (!s_bugs.hasActiveBug()) s_bugs.spawnBugImmediate();
+    HuntAction kind = HUNT_TONGUE;
+    if (action == 1) kind = HUNT_TENTACLE;
+    else if (action == 2) kind = HUNT_MUCUS;
+    s_predator.cancelHunt(&s_skeleton, &s_bugs);
+    s_predator.forceHunt(kind, s_bugs, s_skeleton);
+}
+
+void venom_llm_request_now(void)
+{
+    g_llm_force_now.store(true);
+}
+
+void venom_stim_contact(void)
+{
+    if (!s_inited) return;
+    s_ai.triggerJolt(s_skeleton, s_metaballs, 1.2f);
+    ev(VENOM_EV_JOLT_DOUBLE);
 }
 
 const uint16_t *venom_frame_buffer(void)

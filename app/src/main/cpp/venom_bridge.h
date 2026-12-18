@@ -28,9 +28,15 @@ void venom_toggle_hud_and_repair(void);
 int venom_hud_mode(void);
 void venom_next_theme(void);
 int venom_theme(void);
+void venom_set_theme(int theme);
 void venom_trigger_impact_test(void);
 void venom_demo(const char *action);
 void venom_spawn_bug(void);
+void venom_emit_symbol(const char *type);
+void venom_feed_echo(const char *text);
+void venom_hunt(int action);
+void venom_llm_request_now(void);
+void venom_stim_contact(void);
 
 /* Optional platform services */
 void venom_push_audio(const int16_t *samples, int count);

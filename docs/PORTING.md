@@ -174,3 +174,25 @@
   捕食特效统一有白色描边。
 - 在纯黑主题（`THEME_PURE_BLACK`）实机验证：黑色身体/触手在黑底仍清晰可辨；设计蓝主题下
   也保留描边。实测约 97–100 fps（描边掩码增加了约 10–20% 的每帧开销）。
+
+### v1.1.0（半透明悬浮调试台）
+
+- **设置从全屏 Activity 改为游戏内半透明悬浮窗** `ConsoleOverlay`：作为根 FrameLayout
+  的子 View，无 `SYSTEM_ALERT_WINDOW` 权限；收起时停靠右侧边缘成一条细长「● 调试台」标签，
+  点击展开；按住标题栏可拖动；「收起 ▸」/ 返回键贴边隐藏；面板外触摸会穿透回游戏。
+- UI 参考 ESP-Mosaico 网页调试台的 CRT 绿终端风：`#05070A` 墨黑半透明、`#8DFF2A` 霓虹绿、
+  `#D8E6C8` 骨白、圆角描边分区、胶囊状状态徽章、3 列按钮网格、等宽字体 + 中文 fallback。
+- **VITAL SIGNS**：状态 + fps、麦克风 dB、LLM 状态、网络 NET ON/OFF、主题徽章；能量、睡眠、
+  小模型情绪/欲望/行为（新增 JNI getter）、当前模型、LLM 最近结果、最新心声。
+- **BEHAVIOUR**：12 个 demo 按钮（crawl/creep/swing/ball_play/peek/sleep/bounce/roll/bat_hang/catch_dust/irritate/stim）
+  + 「喂一条心声」输入框（经正常 consciousness JSON 管线注入 notes/渲染方向）。
+- **HUNT**：投放虫子 + 长舌/触手/粘液；为此在 `PredatorSystem` 增加 `forceHunt(action, bugs, skeleton)`（移植自旧 ESP32 线的调试接口）。
+- **LLM**：旧设置页的全部配置项搬进悬浮窗（URL / Key / 模型 / 启用 / 智谱 / DeepSeek / 自定义 / chat / reasoner / 保存 / 申请 Key 链接）。
+- **DEBUG**：HUD+修复、换主题、吐爱心/问号/音符/晕圈（`FluidSymbolSystem.trigger`）、撞击测试、
+  「问模型一次」（`LLMClient::forceNextRequest` + 强制当帧发起，绕过 20min 节流）、麦克风开关、
+  四个主题快捷切换（`venom_set_theme`；`theme` 写入 `venom_settings`，启动时恢复）。
+- 注销旧的全屏 `SettingsActivity`（文件与 manifest 条目删除）；`--ez settings true` / 通知栏按钮现在都打开悬浮调试台；
+  四指轻点改为切换悬浮调试台。通知栏 action 文案改为「调试台」，指向 MainActivity + `console=true`。
+- 新增权限 `ACCESS_NETWORK_STATE`（仅用于 VITAL SIGNS 显示 NET ON/OFF，普通权限无需弹窗）。
+- 真机验证（XQ-DQ72）：打开、收起、点右侧标签重开、拖动至左上、滚动到 LLM/DEBUG 区、点击 CRAWL 按钮后日志状态变为 CRAWL，均正常；
+  打开调试台时实测 ~85–92 fps（游戏照常渲染）。
