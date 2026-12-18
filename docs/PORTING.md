@@ -125,3 +125,11 @@
 - 可把 12×12 中文点阵换成矢量/系统字体（现字体为旧移植资产，来源为 Windows SimHei；再分发注意授权）。
 - 可增加屏幕亮度档位/主题持久化到 prefs（目前主题运行期有效，重启回设计蓝）。
 - 可把 `venom_push_audio` 的 `g_audio_bands` 也暴露给设置页做可视化（目前只显示 dB）。
+
+## 8. 更新日志
+
+### v1.0.1
+
+- 设置页新增 LLM 服务预设：**DeepSeek**（自动填 `https://api.deepseek.com/chat/completions`、模型 `deepseek-chat`）、**DeepSeek 推理模型**（`deepseek-reasoner`）、智谱 GLM（上游默认）、自定义；
+- 增加「打开 DeepSeek 开放平台 → 申请 API Key」快捷链接；
+- `venom_settings` 新增 `llm_provider` 记录当前预设；其它行为与 v1.0.0 相同。

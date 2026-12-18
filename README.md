@@ -130,7 +130,7 @@ keyPassword=***
 
 ### 设置页
 
-- **母星共鸣（LLM）**：OpenAI 兼容 `chat/completions` 的 URL、API Key、模型名、启用开关。默认 URL 为上游内置的 `https://open.bigmodel.cn/api/paas/v4/chat/completions`，默认模型 `GLM-4.7-Flash`（上游 `AI_MODEL`），可自行改；请求 JSON 的 `model` 字段会被替换为你填的模型名。
+- **母星共鸣（LLM）**：OpenAI 兼容 `chat/completions` 的 URL、API Key、模型名、启用开关。**内置 DeepSeek 预设**：点一下「DeepSeek」自动填 `https://api.deepseek.com/chat/completions` + `deepseek-chat`；另有 `deepseek-reasoner`（推理模型）快捷按钮，以及「智谱 GLM」「自定义」预设和「打开 DeepSeek 开放平台 → 申请 API Key」链接。默认配置仍是上游内置的智谱 `https://open.bigmodel.cn/api/paas/v4/chat/completions` / `GLM-4.7-Flash`；请求 JSON 的 `model` 字段会被替换为你选的模型名。预设会保存到 `venom_settings` 的 `llm_provider`。
 - 状态：当前状态名、是否睡眠、能量、FPS、麦克风 dB、最新独白；
 - 动作测试：切换 HUD / 修复屏幕、撞击测试、切换主题、生成小虫、演示 crawl / swing / roll / sleep；
 - 每次请求节流与上游一致：普通 ≥20 分钟，强制事件 ≥10 分钟；清醒每 30 分钟 / 睡眠每 45 分钟检查一次；首次有传输时约开机 20 秒提前拉一次（方便观察）。

@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -25,6 +26,13 @@ class SettingsActivity : Activity() {
         private const val PREFS = "venom_settings"
         private const val DEFAULT_URL = "https://open.bigmodel.cn/api/paas/v4/chat/completions"
         private const val DEFAULT_MODEL = "GLM-4.7-Flash"
+        private const val URL_DEEPSEEK = "https://api.deepseek.com/chat/completions"
+        private const val MODEL_DEEPSEEK = "deepseek-chat"
+        private const val MODEL_DEEPSEEK_REASONER = "deepseek-reasoner"
+        private const val PROVIDER_ZHIPU = "zhipu"
+        private const val PROVIDER_DEEPSEEK = "deepseek"
+        private const val PROVIDER_CUSTOM = "custom"
+        private const val KEY_URL = "https://platform.deepseek.com/api_keys"
     }
 
     private lateinit var urlEdit: EditText
@@ -32,6 +40,9 @@ class SettingsActivity : Activity() {
     private lateinit var modelEdit: EditText
     private lateinit var enabledBox: CheckBox
     private lateinit var statusView: TextView
+    private lateinit var providerNote: TextView
+    private val providerButtons = HashMap<String, Button>()
+    private var selectedProvider = PROVIDER_ZHIPU
     private val handler = Handler(Looper.getMainLooper())
     private val statusTick = object : Runnable {
         override fun run() {
@@ -112,15 +123,82 @@ class SettingsActivity : Activity() {
         }
         root.addView(modelEdit)
 
+        // Quick presets: one tap fills both the endpoint and a sensible model name.
+        addText("服务预设（点一下自动填接口和模型）", 13f, Color.rgb(190, 220, 240))
+        val presetRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val presetLabels = linkedMapOf(
+            PROVIDER_ZHIPU to "智谱 GLM",
+            PROVIDER_DEEPSEEK to "DeepSeek",
+            PROVIDER_CUSTOM to "自定义"
+        )
+        for ((key, label) in presetLabels) {
+            val b = Button(this).apply {
+                text = label
+                isAllCaps = false
+                textSize = 14f
+                setOnClickListener { selectProvider(key, fillFields = true) }
+            }
+            presetRow.addView(b, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            providerButtons[key] = b
+        }
+        root.addView(presetRow)
+
+        providerNote = TextView(this).apply {
+            textSize = 12f
+            setTextColor(Color.rgb(175, 205, 225))
+            setPadding(0, dp(4), 0, dp(4))
+        }
+        root.addView(providerNote)
+
+        addText("DeepSeek 模型快捷选择", 12f, Color.LTGRAY)
+        val deepseekRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val dsChat = Button(this).apply {
+            text = "deepseek-chat（推荐）"
+            isAllCaps = false
+            textSize = 13f
+            setOnClickListener {
+                selectProvider(PROVIDER_DEEPSEEK, fillFields = true)
+                modelEdit.setText(MODEL_DEEPSEEK)
+            }
+        }
+        val dsReasoner = Button(this).apply {
+            text = "deepseek-reasoner（推理）"
+            isAllCaps = false
+            textSize = 13f
+            setOnClickListener {
+                selectProvider(PROVIDER_DEEPSEEK, fillFields = true)
+                modelEdit.setText(MODEL_DEEPSEEK_REASONER)
+            }
+        }
+        deepseekRow.addView(dsChat, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        deepseekRow.addView(dsReasoner, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        root.addView(deepseekRow)
+        addButton("打开 DeepSeek 开放平台 → 申请 API Key") {
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(KEY_URL)))
+            } catch (t: Throwable) {
+                Toast.makeText(this, "无法打开浏览器：$KEY_URL", Toast.LENGTH_LONG).show()
+            }
+        }
+
         addButton("保存设置") {
             prefs.edit()
                 .putBoolean("llm_enabled", enabledBox.isChecked)
                 .putString("llm_url", urlEdit.text.toString().trim())
                 .putString("llm_key", keyEdit.text.toString().trim())
                 .putString("llm_model", modelEdit.text.toString().trim().ifEmpty { DEFAULT_MODEL })
+                .putString("llm_provider", selectedProvider)
                 .apply()
             Toast.makeText(this, "已保存", Toast.LENGTH_SHORT).show()
         }
+
+        val savedUrl = prefs.getString("llm_url", DEFAULT_URL) ?: DEFAULT_URL
+        val savedProvider = prefs.getString("llm_provider", null) ?: when {
+            savedUrl.contains("deepseek", ignoreCase = true) -> PROVIDER_DEEPSEEK
+            savedUrl == DEFAULT_URL -> PROVIDER_ZHIPU
+            else -> PROVIDER_CUSTOM
+        }
+        selectProvider(savedProvider, fillFields = false)
 
         addText("状态", 18f, Color.rgb(160, 230, 255))
         statusView = TextView(this).apply {
@@ -153,6 +231,42 @@ class SettingsActivity : Activity() {
         setContentView(scroll)
 
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
+    private fun selectProvider(key: String, fillFields: Boolean) {
+        when (key) {
+            PROVIDER_DEEPSEEK -> {
+                if (fillFields) {
+                    urlEdit.setText(URL_DEEPSEEK)
+                    modelEdit.setText(MODEL_DEEPSEEK)
+                }
+                providerNote.text = "DeepSeek 官方接口：$URL_DEEPSEEK\n" +
+                    "对话推荐 deepseek-chat；推理可用 deepseek-reasoner。需要一个 DeepSeek 开放平台的 API Key（sk-…）。"
+            }
+            PROVIDER_ZHIPU -> {
+                if (fillFields) {
+                    urlEdit.setText(DEFAULT_URL)
+                    modelEdit.setText(DEFAULT_MODEL)
+                }
+                providerNote.text = "智谱 GLM（上游默认）：$DEFAULT_URL\n默认模型 $DEFAULT_MODEL。需要智谱开放平台的 API Key。"
+            }
+            else -> {
+                providerNote.text = "自定义：手动填写任意 OpenAI 兼容的 chat/completions 接口和模型名。"
+                selectedProvider = PROVIDER_CUSTOM
+            }
+        }
+        if (key == PROVIDER_DEEPSEEK || key == PROVIDER_ZHIPU) selectedProvider = key
+        for ((k, b) in providerButtons) {
+            val base = when (k) {
+                PROVIDER_ZHIPU -> "智谱 GLM"
+                PROVIDER_DEEPSEEK -> "DeepSeek"
+                else -> "自定义"
+            }
+            val active = k == selectedProvider
+            b.text = if (active) "✓ $base" else base
+            b.setTextColor(if (active) Color.rgb(120, 240, 255) else Color.WHITE)
+            b.alpha = if (active) 1f else 0.75f
+        }
     }
 
     override fun onResume() {
