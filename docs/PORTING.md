@@ -138,3 +138,9 @@
 
 - LLM 网络/DNS/解析失败后 **30 秒自动重试**（不再等 20 分钟节流 / 30 分钟调度；成功仍按正常低频节奏）；
 - 设置页「状态」里新增 `LLM:` 行，直接显示最近一次请求状态（已发起 / HTTP 错误 / 成功字数 / DNS 失败原因 / 未配置 Key 等），方便排查。
+
+### v1.0.3
+
+- **应用图标换成「像素裂隙」**（6 个候选中的第 5 个）：128px 像素画风黑色共生体 + 白眼 + 青/品红像素描边 + 水平故障错位。
+- 生成 Android 自适应图标：`mipmap-anydpi-v26/ic_launcher.xml`（background + foreground + monochrome 层）及各密度 `drawable-*` 位图；旧式 `mipmap-*/ic_launcher.png` 同步更新；通知栏小图标改为新的白色单色 `ic_stat_venom` 剪影。
+- 自适应图层由 `make_pixel_adaptive.py` 生成（前景是透明 blob，背景是带抖动/光晕的钴蓝渐变）。

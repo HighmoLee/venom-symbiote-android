@@ -40,12 +40,12 @@ class VenomService : Service() {
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
             Notification.Builder(this, CHANNEL_ID) else @Suppress("DEPRECATION") Notification.Builder(this)
         return builder
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_venom)
             .setContentTitle("毒液共生体")
             .setContentText("共生体正在运行")
             .setContentIntent(pi)
             .addAction(Notification.Action.Builder(
-                android.graphics.drawable.Icon.createWithResource(this, R.mipmap.ic_launcher),
+                android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_stat_venom),
                 "设置", settingsPi).build())
             .setOngoing(true)
             .setCategory(Notification.CATEGORY_SERVICE)
