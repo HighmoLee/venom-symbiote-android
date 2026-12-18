@@ -146,6 +146,7 @@ keyPassword=***
 - **DEBUG / 调试**：切换 HUD·修复屏幕、换主题、吐爱心 / 问号 / 音符 / 晕圈符号、撞击测试、问模型一次（强制立刻发起 LLM 请求并绕过节流）、麦克风开关、**主题快捷切换（设计蓝 / 纯黑 / 暗灰 / 霓虹紫，会保存到 prefs）**。
 - 所有设置都在 `venom_settings` 中，API Key 明文存在应用私有 SharedPreferences，不上传到除你填的 URL 以外的任何地方；应用没有统计/遥测。
 - **v1.5.1 外观**：面板更通透（面板 α176 + section α22，整体约 72% 不透明，比原来约 95% 更能透出后方毒液/壁纸），尺寸收小为横屏 550dp 宽×90% 高、竖屏 90%×70%。
+- **v1.5.2 图标修复（OPPO ColorOS 等单色/主题图标）**：之前 `<monochrome>` 误用了 24dp 的通知小图标，ColorOS 单色图标模式把它放大裁切后变成奇怪色块；新增正确的 108dp `ic_launcher_monochrome` 自适应层（与前景同画布/同位置/同大小），并把 manifest 加上 `roundIcon`。已在 OPPO Find N2（PGU110，Android 16）主题图标模式下验证恢复正常毒液剪影。
 
 ### 桌宠形态（Plan A）
 

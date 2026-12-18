@@ -397,3 +397,15 @@
   - 竖屏：90% 屏宽 × 70% 屏高（原 94% × 74%）。
   - 面板依然可拖标题栏、内容可滚动、右侧边缘标签和外部点击收起不变。
 - 版本 v1.5.1 / versionCode 14；X1V 真机截图确认透出墙纸/毒液且面板更小。
+
+### v1.5.2（OPPO ColorOS 单色/主题图标修复）
+
+- **现象**：OPPO Find N2（PGU110，1920×1792，Android 16）在 ColorOS 单色/主题图标风格下，应用图标显示成浅灰圆角方块 + 深灰不规则色块（旧 icon 资源在 X1V/Lawnchair 的普通彩色图标下正常）。截图见 `android-prep/logs/oppo_home.png` / `oppo_icon_crop2.png`。
+- **根因**：`mipmap-anydpi-v26/ic_launcher.xml` 的 `<monochrome>` 使用了 `@drawable/ic_stat_venom`——那是 **24dp 的通知栏小图标**（96px @xxxhdpi）。Android 的 adaptive icon 图层按 108dp 画布处理，ColorOS 主题图标把它放大到 108dp 并裁切中央，只显示剪影的局部 → 看起来像迷彩色块。
+- **修复**：
+  - 用 `ic_launcher_foreground.png` 的 alpha 通道生成新的 `drawable-{mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}/ic_launcher_monochrome.png`，尺寸与原前景一致（108dp：108/162/216/324/432px），剪影位置完全对齐；
+  - `ic_launcher.xml`：`<monochrome android:drawable="@drawable/ic_launcher_monochrome" />`；
+  - `AndroidManifest.xml` 的 `<application>` 增加 `android:roundIcon="@mipmap/ic_launcher"`，兼容用 roundIcon 的启动器。
+  - 同步更新了 `android-prep/icons/make_pixel_adaptive.py`（生成 monochrome 图层并替换 XML 引用），以后重新生成不会退回旧图。
+- **验证**：OPPO Find N2 重装 v1.5.2 后在 ColorOS 主题图标模式下，图标显示为深灰圆角方形 + 正常毒液剪影（标签「毒液共生体」），不再是色块；`aapt2 dump badging` versionCode=15 / versionName=1.5.2。X1V 已断开，未重测，但普通自适应图标 foreground/background 未改动，只替换了 monochrome 层和 roundIcon。
+- 版本 v1.5.2 / versionCode 15。
