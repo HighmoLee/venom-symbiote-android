@@ -66,7 +66,7 @@ public:
 
     /* Reply from the transport: the assistant content JSON object, or nullptr
      * when the request failed. */
-    void applyTransportReply(const char *body);
+    bool applyTransportReply(const char *body);
 
 private:
     ConsciousnessStateV3 latest_state_;

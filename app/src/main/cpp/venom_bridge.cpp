@@ -553,7 +553,12 @@ int venom_tick(float dt_in, float ax, float ay, float az)
             g_llm_reply_ready = false;
         }
         if (ready) {
-            s_llm.applyTransportReply(ok ? body.c_str() : nullptr);
+            const bool llm_ok = s_llm.applyTransportReply(ok ? body.c_str() : nullptr);
+            if (!llm_ok) {
+                /* Network / DNS / parse failure: retry in 30 s instead of waiting
+                 * for the normal 30-minute check. */
+                g_llm_timer = s_llm.intervalFor(s_ai.isSleeping()) - 30.0f;
+            }
         }
     }
     s_llm.update(dt);

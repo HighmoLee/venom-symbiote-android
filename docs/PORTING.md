@@ -133,3 +133,8 @@
 - 设置页新增 LLM 服务预设：**DeepSeek**（自动填 `https://api.deepseek.com/chat/completions`、模型 `deepseek-chat`）、**DeepSeek 推理模型**（`deepseek-reasoner`）、智谱 GLM（上游默认）、自定义；
 - 增加「打开 DeepSeek 开放平台 → 申请 API Key」快捷链接；
 - `venom_settings` 新增 `llm_provider` 记录当前预设；其它行为与 v1.0.0 相同。
+
+### v1.0.2
+
+- LLM 网络/DNS/解析失败后 **30 秒自动重试**（不再等 20 分钟节流 / 30 分钟调度；成功仍按正常低频节奏）；
+- 设置页「状态」里新增 `LLM:` 行，直接显示最近一次请求状态（已发起 / HTTP 错误 / 成功字数 / DNS 失败原因 / 未配置 Key 等），方便排查。

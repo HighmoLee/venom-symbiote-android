@@ -18,6 +18,8 @@ object LlmWorker {
     private const val DEFAULT_MODEL = "GLM-4.7-Flash"
 
     @Volatile private var appContext: Context? = null
+    @Volatile var lastStatus: String = "尚未发起请求"
+        private set
     private val executor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "venom-llm").apply { isDaemon = true }
     }
@@ -29,16 +31,24 @@ object LlmWorker {
     fun enqueue(payload: String): Boolean {
         val ctx = appContext ?: return false
         val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        if (!prefs.getBoolean("llm_enabled", true)) return false
+        if (!prefs.getBoolean("llm_enabled", true)) {
+            lastStatus = "已关闭"
+            return false
+        }
         val url = prefs.getString("llm_url", DEFAULT_URL)?.trim().orEmpty()
         val key = prefs.getString("llm_key", "")?.trim().orEmpty()
         val model = prefs.getString("llm_model", DEFAULT_MODEL)?.trim().orEmpty().ifEmpty { DEFAULT_MODEL }
-        if (url.isEmpty() || key.isEmpty()) return false // native falls back to local heuristics
+        if (url.isEmpty() || key.isEmpty()) {
+            lastStatus = "未配置 API 地址或 API Key"
+            return false // native falls back to local heuristics
+        }
         try {
+            lastStatus = "已发起请求…"
             executor.execute { post(url, key, model, payload) }
             return true
         } catch (t: Throwable) {
             Log.w(TAG, "enqueue failed", t)
+            lastStatus = "排程失败：${t.message}"
             return false
         }
     }
@@ -65,15 +75,18 @@ object LlmWorker {
                         ?.optJSONObject("message")?.optString("content").orEmpty()
                     reply = content.takeIf { it.isNotBlank() }
                     Log.i(TAG, "LLM HTTP $code, content length ${content.length}")
+                    lastStatus = if (reply != null) "成功：${reply.length} 字" else "HTTP $code 返回空内容"
                 } else {
                     val err = conn.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
                     Log.w(TAG, "LLM HTTP $code ${err.take(200)}")
+                    lastStatus = "HTTP $code：${err.take(80)}"
                 }
             } finally {
                 conn.disconnect()
             }
         } catch (t: Throwable) {
             Log.w(TAG, "LLM request failed: ${t.message}")
+            lastStatus = "失败：${t.message ?: t.javaClass.simpleName}"
         }
         try {
             NativeBridge.nativeSetLlmReply(reply)

@@ -268,7 +268,7 @@ static bool parseContent(const char *body, ConsciousnessStateV3 &next)
     return any;
 }
 
-void LLMClient::applyTransportReply(const char *body)
+bool LLMClient::applyTransportReply(const char *body)
 {
     in_flight_ = false;
     in_flight_s_ = 0.0f;
@@ -279,13 +279,18 @@ void LLMClient::applyTransportReply(const char *body)
             latest_state_ = next;
             backoff_until_s_ = 0.0f;
             VLOG("hivemind reply: %s", latest_state_.notes);
-            return;
+            return true;
         }
     }
     VLOG("reply failed -> local fallback");
     runLocalHeuristicFallback(last_req_stress_, last_req_curiosity_, last_req_comfort_,
                               last_req_attachment_, request_buf_.current_behavior,
                               request_buf_.recent_events);
+    /* Do not make the user wait the 20-minute throttle after a network/DNS
+     * failure. Pretend the failed request happened 1175 s ago so the next one
+     * is accepted in ~25 s; the harness schedules the retry at 30 s. */
+    last_request_s_ = clock_s_ - 1175.0f;
+    return false;
 }
 
 void LLMClient::runLocalHeuristicFallback(float stress, float curiosity, float comfort,

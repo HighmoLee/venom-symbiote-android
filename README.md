@@ -35,7 +35,7 @@
 - **流体身体 / 触手 / 眼睛 / 小虫生态**：与上游相同的标量场、骨架动力学、捕食、睡觉、悬挂、翻滚等状态机；
 - **感知**：加速度计（甩飞、眩晕、敲击、倒置）、麦克风（8 kHz 16-bit 麦克风块 → 5 频段 Goertzel + dB 自适应底噪）、触觉反馈（6 种上游震动模式 → Android `VibrationEffect` 近似）；
 - **记忆**：与上游相同的 `VEN2` 状态结构体（生理、8 维驱动、关系、小模型长期记忆 EMA），每 90 秒按变化阈值落盘到应用私有文件；
-- **母星共鸣 LLM**：沿用上游 126445dc 的"母星"提示词与解析语义（`notes` + `expression_urge` / `resentment_delta` / `trust_delta`），HTTPS 由 Kotlin 异步执行；未配置 Key 或请求失败时自动本地独白回退；
+- **母星共鸣 LLM**：沿用上游 126445dc 的"母星"提示词与解析语义（`notes` + `expression_urge` / `resentment_delta` / `trust_delta`），HTTPS 由 Kotlin 异步执行；未配置 Key 或请求失败时自动本地独白回退，网络/DNS 失败后 30 秒自动重试，设置页 `LLM:` 行会显示最近一次请求状态；
 - **Android 化**：沉浸式全屏、`FLAG_KEEP_SCREEN_ON`、前台服务常驻通知、30 秒无操作自动降亮 + 首次触摸只唤醒、应用内设置页替代 `WebConfigPortal`。
 
 ## 与上游的关系 / 移植范围

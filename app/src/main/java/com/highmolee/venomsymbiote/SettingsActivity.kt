@@ -287,7 +287,8 @@ class SettingsActivity : Activity() {
             val notes = NativeBridge.nativeLlmNotes()
             statusView.text = "状态: ${NativeBridge.nativeStateName()} | 睡眠: $sleep\n" +
                 "能量: %.2f | FPS: %.1f | 麦克风: %.1f dB\n".format(NativeBridge.nativeEnergy(), fps, db) +
-                "最新独白: $notes"
+                "最新独白: $notes\n" +
+                "LLM: ${LlmWorker.lastStatus}"
         } catch (t: Throwable) {
             statusView.text = "状态读取失败: ${t.message}"
         }
