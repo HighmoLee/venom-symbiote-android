@@ -544,7 +544,9 @@ void Renderer::render(const SkeletonSystem &skeleton, const MetaballSystem &meta
 
     // 绘制小虫子生态 (Prey Bugs)
     if (bugs) {
+        canvas->beginBugTrace();
         bugs->draw(*canvas);
+        canvas->endBugTrace();
     }
 
     // Android port: record the union silhouette of body + tentacles + predator

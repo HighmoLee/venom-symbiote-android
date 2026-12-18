@@ -70,6 +70,8 @@ static BreachBehavior      s_breach_behavior;
 static bool s_inited = false;
 static bool s_landscape_mode = false;
 static int s_events = 0;
+static bool g_reset_motion_filters = false;
+static bool g_btn_a_pulse = false; // one-shot parity with upstream BtnA for physiology/AI sensor hooks
 static float s_fps = 30.0f;
 static uint32_t s_last_micros = 0;
 
@@ -374,6 +376,8 @@ void venom_set_orientation(int landscape)
     apply_screen_dims(land);
     initialize_subsystems(true);
     s_events = 0;
+    g_reset_motion_filters = true;
+    g_btn_a_pulse = false;
     g_llm_force_now.store(false);
     s_last_micros = micros();
     s_inited = true;
@@ -426,6 +430,9 @@ int venom_tick(float dt_in, float ax, float ay, float az)
     /* 1. IMU low-pass, dead zone and upside-down detection (upstream main). */
     const float raw_ax = ax, raw_ay = ay, raw_az = az;
     static float imu_lpf_x = 0.0f, imu_lpf_y = DEFAULT_GRAVITY_Y, imu_lpf_z = 0.0f;
+    if (g_reset_motion_filters) {
+        imu_lpf_x = 0.0f; imu_lpf_y = DEFAULT_GRAVITY_Y; imu_lpf_z = 0.0f;
+    }
     const float cur_gx = -raw_ax * 9.8f;
     const float cur_gy = raw_ay * 9.8f;
     imu_lpf_x = imu_lpf_x * 0.82f + cur_gx * 0.18f;
@@ -442,6 +449,14 @@ int venom_tick(float dt_in, float ax, float ay, float az)
     static unsigned long last_tap_pulse_ms = 0;
     static int tap_counter = 0;
     static float prev_raw_ax = 0.0f, prev_raw_ay = 0.0f, prev_raw_az = 0.0f;
+    if (g_reset_motion_filters) {
+        dizzy_shake_meter = 0.0f;
+        last_dizzy_trigger_ms = 0;
+        last_sling_time_ms = 0;
+        last_tap_pulse_ms = 0;
+        tap_counter = 0;
+        prev_raw_ax = prev_raw_ay = prev_raw_az = 0.0f;
+    }
 
     const float acc_mag = std::sqrt(raw_ax * raw_ax + raw_ay * raw_ay + raw_az * raw_az);
     const float dynamic_g = std::max(0.0f, acc_mag - 1.0f);
@@ -552,6 +567,7 @@ int venom_tick(float dt_in, float ax, float ay, float az)
             for (int i = 0; i < 5; ++i) bands[i] = g_audio_bands[i];
         }
         static uint32_t seen = 0;
+        if (g_reset_motion_filters) seen = seq; // ignore pre-rotation audio cadence
         if (seq != seen) {
             seen = seq;
             s_physiology.feedSpectrumBands(bands[0], bands[1], bands[2], bands[3], bands[4]);
@@ -633,7 +649,7 @@ int venom_tick(float dt_in, float ax, float ay, float az)
     }
 
     /* 4. Physiology / relationship / expression / symbols. */
-    s_physiology.update(dt, total_g_shake, is_upside_down, false);
+    s_physiology.update(dt, total_g_shake, is_upside_down, g_btn_a_pulse);
     s_relationship.update(dt, total_g_shake, (s_physiology.getStress() < 0.2f));
     s_expression.update(dt, v3_state, s_physiology, s_relationship, s_rhythm, s_symbols,
                         s_skeleton, is_upside_down);
@@ -659,11 +675,13 @@ int venom_tick(float dt_in, float ax, float ay, float az)
     s_bugs.update(dt, hx, hy);
     s_predator.update(dt, s_bugs, s_skeleton, s_physiology, s_metaballs, is_sleeping);
     static bool prev_swallow = false;
+    if (g_reset_motion_filters) prev_swallow = false;
     const bool digesting = s_predator.isHunting() && s_predator.getCurrentPhase() == PHASE_DIGEST;
     if (digesting && !prev_swallow) ev(VENOM_EV_SWALLOW);
     prev_swallow = digesting;
 
-    s_ai.updateSensors(raw_ax, raw_ay, raw_az, s_physiology, false, &s_skeleton, &s_tentacles);
+    s_ai.updateSensors(raw_ax, raw_ay, raw_az, s_physiology, g_btn_a_pulse, &s_skeleton, &s_tentacles);
+    g_btn_a_pulse = false;
     s_ai.update(dt, s_skeleton, s_metaballs, s_tentacles, s_physiology, s_relationship,
                 s_expression, v3_state, &s_bugs, &s_symbols);
 
@@ -742,6 +760,7 @@ int venom_tick(float dt_in, float ax, float ay, float az)
 
     {
         static int dbg_frames = 0;
+        if (g_reset_motion_filters) dbg_frames = 0;
         if (++dbg_frames >= 180) {
             dbg_frames = 0;
             float dbg_hx, dbg_hy, dbg_cx, dbg_cy;
@@ -752,6 +771,7 @@ int venom_tick(float dt_in, float ax, float ay, float az)
         }
     }
 
+    g_reset_motion_filters = false;
     const int ret = s_events;
     s_events = 0;
     return ret;
@@ -800,6 +820,7 @@ void venom_trigger_impact_test(void)
     if (!s_inited) return;
     s_ai.triggerJolt(s_skeleton, s_metaballs, 1.2f);
     s_ai.triggerAgitationStimulus(s_physiology, s_skeleton, s_tentacles);
+    g_btn_a_pulse = true;
     ev(VENOM_EV_JOLT_DOUBLE);
     float cx, cy;
     s_skeleton.getCenterPos(cx, cy);

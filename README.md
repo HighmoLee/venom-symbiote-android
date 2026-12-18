@@ -38,7 +38,7 @@
 - **母星共鸣 LLM**：沿用上游 126445dc 的"母星"提示词与解析语义（`notes` + `expression_urge` / `resentment_delta` / `trust_delta`），HTTPS 由 Kotlin 异步执行；未配置 Key 或请求失败时自动本地独白回退，网络/DNS 失败后 30 秒自动重试，悬浮调试台的 `LLM` 状态会显示最近一次请求状态；
 - **Android 化**：沉浸式全屏、`FLAG_KEEP_SCREEN_ON`、前台服务常驻通知、30 秒无操作自动降亮 + 首次触摸只唤醒、应用内 **CRT 绿半透明悬浮调试台** 替代 `WebConfigPortal`（可拖动、可贴边收起）。
 - **横竖屏自动适配**：跟随系统自动旋转。竖向世界 240×561 → 1644×3840；横向世界 561×240 → 3840×1644（不是把竖屏画面拉伸/旋转）。传感器按屏幕旋转角重映射，世界坐标里的重力、符号气泡、身体行为都以当前屏幕的"下"为准；悬浮调试台会随方向重排。
-- **桌宠形态（Plan A）**：全屏真透明 `TYPE_APPLICATION_OVERLAY` 显示层 + 跟随身体剪影的透明触摸小窗。开启后退回桌面，毒液继续在桌面/其他应用上方漫游；**只有点击本体（真实剪影命中）才互动**，支持单击/双击/三击；桌面和其他位置触摸照常穿透。需要 `SYSTEM_ALERT_WINDOW` 特殊权限（首次会跳设置页）；点通知「返回应用」回到游戏。
+- **桌宠形态（Plan A）**：全屏真透明 `TYPE_APPLICATION_OVERLAY` 显示层 + 跟随身体剪影的透明触摸小窗。开启后退回桌面，毒液继续在桌面/其他应用上方漫游；**只有点击本体（真实剪影命中）才互动**，支持单击/双击/三击；触摸小窗外的桌面/其他位置照常穿透。需要 `SYSTEM_ALERT_WINDOW` 特殊权限（首次会跳设置页）；点通知「返回应用」回到游戏。
 
 ## 与上游的关系 / 移植范围
 
@@ -152,6 +152,8 @@ keyPassword=***
 - 开启后 `VenomService` 继续前台保活，`DesktopPetMode` 接管引擎 tick（~30fps，按耗时调度）、加速度计和两个 overlay 窗口：全屏绘制层完全不可触摸（`FLAG_NOT_TOUCHABLE`），只有显示；小触摸窗随当前可见剪影的 bbox 移动。
 - 互动只在本体：`nativeHitTest(rawX, rawY)` 用 2× 逻辑剪影掩码判定，点击眼睛/身体/触手/白描边才算；空白角落不互动（但会被小窗吞掉不会落到底层）。单击/双击/三击走原来的 380ms 连击计时 → `nativeTapAt`。不做长按、多指等游戏内手势。
 - 透明输出：`nativeBlitFrameArgb` 逐设备像素把 RGB565 + trace mask/outline 转 ARGB8888，mask 外 alpha=0；背景/壁纸/其他应用都真实透出。PEEK 只露眼或触须时，bbox 也按实际可见剪影给出。
+- 会显示在桌面上的：毒液本体/触手/眼睛/白描边、捕食特效、**所有小虫（甲虫 crawler 与飞虫 flyer 都在 `PreyBugSystem::draw` 里，已单独纳入 bug mask）**。玻璃裂纹/破洞/穿屏触手/游戏 HUD/意识心流只在游戏主画面里渲染，不进桌面浮层（桌面模式不破坏其他应用画面）。
+- v1.3.1 修复：ARGB 导出红蓝通道反了（眼睛血丝此前显示成蓝色，现为红/粉色）；小虫此前落在 trace 外而完全透明，现在可见；触摸窗按屏幕/帧缓冲比例换算并支持取消（移动/多指/长按不算点击）；无剪影时触摸窗设为 `FLAG_NOT_TOUCHABLE`；方向重置更彻底。
 - 退出：点通知或重新打开 App（`onResume` 检测 `DesktopPetMode.active` 后退出并 `GameView.resumeTicking()`）；通知文案变为「毒液共生体 · 桌宠形态 / 正在桌面漫游 · 点按返回应用」。
 - 已知系统限制：Android 会把 application-overlay 的 alpha 限制在 **0.8**（本人已实测 `lp.alpha=1.0` 也被系统压到 0.8），所以桌宠是 80% 不透明；银行/DRM 等应用可能隐藏 overlay 或过滤触摸；锁屏/状态栏/输入法仍在上面；常驻 30fps 会比游戏内更耗电。
 - 仍需授权 `SYSTEM_ALERT_WINDOW`：正常入口自动跳设置；开发调试可 `adb shell appops set com.highmolee.venomsymbiote SYSTEM_ALERT_WINDOW allow`。
@@ -169,6 +171,7 @@ adb shell am start -n com.highmolee.venomsymbiote/.MainActivity --ez impact true
 adb shell am start -n com.highmolee.venomsymbiote/.MainActivity --ei theme 1
 adb shell am start -n com.highmolee.venomsymbiote/.MainActivity --ez desktop true
 adb shell am start -n com.highmolee.venomsymbiote/.MainActivity --ez demo crawl --ez desktop true
+adb shell am start -n com.highmolee.venomsymbiote/.MainActivity --ez bug true --ez desktop true
 ```
 
 `demo` 可取：`peek` `bounce` `ball_play` `swing` `roll` `catch_dust` `crawl` `creep` `sleep` `bat_hang` `irritate`。

@@ -89,6 +89,10 @@ class VenomService : Service() {
     override fun onDestroy() {
         if (instance === this) instance = null
         if (DesktopPetMode.active) DesktopPetMode.exit(applicationContext)
+        if (!MainActivity.alive) {
+            try { AudioReader.stop() } catch (_: Throwable) {}
+            try { NativeBridge.nativeShutdown() } catch (_: Throwable) {}
+        }
         super.onDestroy()
     }
 }

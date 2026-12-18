@@ -27,6 +27,7 @@ import android.view.MotionEvent
 import android.view.Surface
 import android.view.View
 import android.view.WindowManager
+import kotlin.math.hypot
 
 /**
  * Plan A desktop pet: a full-screen transparent SYSTEM_ALERT_WINDOW draw layer
@@ -107,6 +108,10 @@ object DesktopPetMode {
         private var lastNs = 0L
         private val bbox = IntArray(4)
         private var touchWindowVisible = false
+        private val touchBaseFlags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
 
         @Volatile private var ax = 0f
         @Volatile private var ay = 1f
@@ -181,10 +186,7 @@ object DesktopPetMode {
         private fun makeTouchParams(): WindowManager.LayoutParams {
             val lp = WindowManager.LayoutParams(
                 1, 1, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                touchBaseFlags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
                 PixelFormat.TRANSLUCENT)
             lp.gravity = Gravity.TOP or Gravity.START
             lp.x = 0
@@ -211,7 +213,7 @@ object DesktopPetMode {
             wm.addView(dv, dlp)
             drawView = dv
             drawLp = dlp
-            val tv = DesktopTouchView(context, handler)
+            val tv = DesktopTouchView(context, handler) { rawX, rawY -> hitTestScreen(rawX, rawY) }
             val tlp = makeTouchParams()
             try {
                 wm.addView(tv, tlp)
@@ -222,7 +224,6 @@ object DesktopPetMode {
             }
             touchView = tv
             touchLp = tlp
-            touchWindowVisible = true
             val acc = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
             if (acc != null) sm.registerListener(sensorListener, acc, SensorManager.SENSOR_DELAY_GAME)
             running = true
@@ -296,22 +297,43 @@ object DesktopPetMode {
             if (!ok) {
                 if (touchWindowVisible) {
                     lp.x = 0; lp.y = 0; lp.width = 1; lp.height = 1
+                    lp.flags = touchBaseFlags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                     try { wm.updateViewLayout(tv, lp) } catch (_: Throwable) {}
                     touchWindowVisible = false
                 }
                 return
             }
-            val l = bbox[0].coerceAtLeast(0)
-            val t = bbox[1].coerceAtLeast(0)
-            val r = bbox[2].coerceAtMost(screenW)
-            val b = bbox[3].coerceAtMost(screenH)
+            // Native bbox is in framebuffer pixels (fixed 1644x3840, or swapped
+            // in landscape). If the display runs at another resolution the
+            // draw layer scales the bitmap, so the touch window must scale too.
+            val fw = NativeBridge.nativeFrameWidth().coerceAtLeast(1)
+            val fh = NativeBridge.nativeFrameHeight().coerceAtLeast(1)
+            val sx = screenW.toFloat() / fw.toFloat()
+            val sy = screenH.toFloat() / fh.toFloat()
+            val l = (bbox[0] * sx).toInt().coerceIn(0, (screenW - 1).coerceAtLeast(0))
+            val t = (bbox[1] * sy).toInt().coerceIn(0, (screenH - 1).coerceAtLeast(0))
+            val r = kotlin.math.ceil(bbox[2] * sx).toInt().coerceIn(l + 1, screenW)
+            val b = kotlin.math.ceil(bbox[3] * sy).toInt().coerceIn(t + 1, screenH)
             val w = (r - l).coerceAtLeast(1)
             val h = (b - t).coerceAtLeast(1)
             if (!touchWindowVisible || lp.x != l || lp.y != t || lp.width != w || lp.height != h) {
                 lp.x = l; lp.y = t; lp.width = w; lp.height = h
+                lp.flags = touchBaseFlags
                 try { wm.updateViewLayout(tv, lp) } catch (_: Throwable) {}
                 touchWindowVisible = true
             }
+        }
+
+        /** Screen px -> framebuffer px for the native silhouette hit-test. */
+        private fun hitTestScreen(rawX: Float, rawY: Float): Boolean {
+            val fw = NativeBridge.nativeFrameWidth().coerceAtLeast(1)
+            val fh = NativeBridge.nativeFrameHeight().coerceAtLeast(1)
+            val fx = (rawX * fw.toFloat() / screenW.coerceAtLeast(1).toFloat()).toInt()
+            val fy = (rawY * fh.toFloat() / screenH.coerceAtLeast(1).toFloat()).toInt()
+            val hit = NativeBridge.nativeHitTest(fx, fy)
+            Log.d(TAG, "hit raw=(${rawX.toInt()},${rawY.toInt()}) -> frame=($fx,$fy) " +
+                "frame=${fw}x${fh} screen=${screenW}x${screenH} hit=$hit")
+            return hit
         }
 
         private fun handleEvents(events: Int) {
@@ -358,13 +380,22 @@ object DesktopPetMode {
      * the window only taps whose screen coordinate is inside the actual
      * silhouette are counted (single/double/triple -> native tap handler).
      */
-    private class DesktopTouchView(context: Context, private val handler: Handler) : View(context) {
+    private class DesktopTouchView(
+        context: Context,
+        private val handler: Handler,
+        private val hitTest: (Float, Float) -> Boolean,
+    ) : View(context) {
         private var tapCount = 0
         private var lastTapUp = 0L
         private var lastX = 0f
         private var lastY = 0f
         private var pending = false
         private var downHit = false
+        private var downRawX = 0f
+        private var downRawY = 0f
+        private var downTime = 0L
+        private var movedTooFar = false
+        private val touchSlop = 24f * context.resources.displayMetrics.density
 
         private val dispatchTap = Runnable {
             if (pending && tapCount > 0) {
@@ -384,13 +415,31 @@ object DesktopPetMode {
         override fun onTouchEvent(event: MotionEvent): Boolean {
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    downHit = NativeBridge.nativeHitTest(event.rawX.toInt(), event.rawY.toInt())
+                    downHit = hitTest(event.rawX, event.rawY)
+                    downRawX = event.rawX
+                    downRawY = event.rawY
+                    downTime = SystemClock.uptimeMillis()
+                    movedTooFar = false
                     Log.d(TAG, "touch down raw=(${event.rawX.toInt()},${event.rawY.toInt()}) hit=$downHit")
                     return true
                 }
+                MotionEvent.ACTION_POINTER_DOWN -> {
+                    downHit = false
+                    return true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (event.pointerCount > 1 ||
+                        hypot(event.rawX - downRawX, event.rawY - downRawY) > touchSlop) {
+                        movedTooFar = true
+                        downHit = false
+                    }
+                    return true
+                }
                 MotionEvent.ACTION_UP -> {
-                    if (downHit) {
-                        val now = SystemClock.uptimeMillis()
+                    val now = SystemClock.uptimeMillis()
+                    if (downHit && !movedTooFar && event.pointerCount == 1 &&
+                        now - downTime <= 600 &&
+                        hitTest(event.rawX, event.rawY)) {
                         val x = event.rawX
                         val y = event.rawY
                         if (pending && now - lastTapUp <= 380) {

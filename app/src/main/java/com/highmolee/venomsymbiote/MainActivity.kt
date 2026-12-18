@@ -8,7 +8,6 @@ import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import android.view.Surface
@@ -23,6 +22,7 @@ class MainActivity : Activity() {
         private const val TAG = "VenomMain"
         private const val REQ_PERMS = 100
         private const val REQ_OVERLAY = 101
+        @Volatile var alive: Boolean = false
     }
 
     private lateinit var gameView: GameView
@@ -30,10 +30,11 @@ class MainActivity : Activity() {
     private lateinit var root: FrameLayout
     private var lastLandscape = false
     private var lastRotation = Surface.ROTATION_0
-    private var desktopExitArmedAt = 0L
+    private var pendingDesktopEntry = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        alive = true
         LlmWorker.init(applicationContext)
         val rotation = currentDisplayRotation()
         val landscape = isLandscapeRotation(rotation) ||
@@ -70,6 +71,15 @@ class MainActivity : Activity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIntentExtras(intent)
+        // Explicitly leaving desktop mode via a new intent (notification /
+        // launcher while already resumed) must also work after <1.5 s; don't
+        // rely on onResume only.
+        if (DesktopPetMode.active) {
+            pendingDesktopEntry = false
+            DesktopPetMode.exit(applicationContext)
+            if (this::gameView.isInitialized) gameView.resumeTicking()
+            if (this::console.isInitialized) syncOrientationFromDisplay()
+        }
     }
 
     private fun currentDisplayRotation(): Int {
@@ -121,7 +131,13 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        if (DesktopPetMode.active && SystemClock.uptimeMillis() >= desktopExitArmedAt) {
+        if (pendingDesktopEntry) {
+            // Returned from the overlay permission screen: let this onResume
+            // finish first, then enter desktop mode from here (never exit on
+            // this same resume).
+            pendingDesktopEntry = false
+            enterDesktopPetMode()
+        } else if (DesktopPetMode.active) {
             DesktopPetMode.exit(applicationContext)
         }
         if (this::gameView.isInitialized) gameView.resumeTicking()
@@ -148,7 +164,6 @@ class MainActivity : Activity() {
         if (this::console.isInitialized && console.isExpanded()) console.collapse()
         val ok = DesktopPetMode.enter(applicationContext)
         if (ok) {
-            desktopExitArmedAt = SystemClock.uptimeMillis() + 1500
             Toast.makeText(this, "桌宠形态已开启 · 点通知可返回应用", Toast.LENGTH_SHORT).show()
             moveTaskToBack(true)
         } else {
@@ -160,7 +175,7 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == REQ_OVERLAY) {
-            if (Settings.canDrawOverlays(this)) enterDesktopPetMode()
+            if (Settings.canDrawOverlays(this)) pendingDesktopEntry = true
             else Toast.makeText(this, "未授予「显示在其他应用上层」权限", Toast.LENGTH_SHORT).show()
         }
     }
@@ -174,6 +189,9 @@ class MainActivity : Activity() {
         }
         if (intent.getBooleanExtra("impact", false)) {
             window.decorView.postDelayed({ NativeBridge.nativeTriggerImpactTest() }, 350)
+        }
+        if (intent.getBooleanExtra("bug", false)) {
+            window.decorView.postDelayed({ NativeBridge.nativeSpawnBug() }, 350)
         }
         if (intent.hasExtra("hud")) {
             val hud = intent.getIntExtra("hud", 0)
@@ -198,6 +216,7 @@ class MainActivity : Activity() {
             window.decorView.postDelayed({ requestDesktopPetMode() }, 450)
         }
         intent.removeExtra("demo")
+        intent.removeExtra("bug")
         intent.removeExtra("impact")
         intent.removeExtra("hud")
         intent.removeExtra("theme")
@@ -298,6 +317,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        alive = false
         if (this::console.isInitialized) console.dispose()
         if (DesktopPetMode.active) {
             // The overlay is now the engine host; the foreground service keeps

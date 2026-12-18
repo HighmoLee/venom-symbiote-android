@@ -87,7 +87,9 @@ public:
         th_ = vh_ * 2;
         trace_mask_ = new (std::nothrow) uint8_t[(size_t)tw_ * (size_t)th_];
         trace_outline_ = new (std::nothrow) uint8_t[(size_t)tw_ * (size_t)th_];
+        trace_bug_mask_ = new (std::nothrow) uint8_t[(size_t)tw_ * (size_t)th_];
         trace_active_ = false;
+        bug_trace_active_ = false;
     }
 
     /* Start recording everything drawn (body / tentacles / predator / eye) into
@@ -141,6 +143,18 @@ public:
             }
         }
     }
+
+    /* Separate mask for the prey bugs, which are drawn before beginOutlineTrace
+     * and must appear in the transparent desktop layer without joining the
+     * symbiote's outline/touch silhouette. */
+    void beginBugTrace()
+    {
+        if (!trace_bug_mask_) return;
+        memset(trace_bug_mask_, 0, (size_t)tw_ * (size_t)th_);
+        bug_trace_active_ = true;
+    }
+
+    void endBugTrace() { bug_trace_active_ = false; }
 
     void setPsram(bool) {}
     void setRotation(int) {}
@@ -209,17 +223,24 @@ public:
             const int ty = (int)(((long long)y * th_) / h_);
             const uint8_t *mr = trace_mask_ + (size_t)ty * (size_t)tw_;
             const uint8_t *orow = trace_outline_ + (size_t)ty * (size_t)tw_;
+            const uint8_t *bugrow = trace_bug_mask_ ? trace_bug_mask_ + (size_t)ty * (size_t)tw_ : nullptr;
             const uint16_t *srow = buf_ + (size_t)y * (size_t)w_;
             uint32_t *drow = dst + (size_t)y * (size_t)strideWords;
             for (int x = 0; x < w_; ++x) {
                 const int tx = xmap[x];
-                if (mr[tx] || orow[tx]) {
+                if (mr[tx] || orow[tx] || (bugrow && bugrow[tx])) {
                     const uint16_t p = srow[x];
-                    const uint32_t r = (uint32_t)((p >> 11) & 0x1F);
-                    const uint32_t g = (uint32_t)((p >> 5) & 0x3F);
-                    const uint32_t b = (uint32_t)(p & 0x1F);
-                    drow[x] = 0xFF000000u | ((r << 3 | r >> 2) << 16) |
-                              ((g << 2 | g >> 4) << 8) | (b << 3 | b >> 2);
+                    const uint32_t r5 = (uint32_t)((p >> 11) & 0x1F);
+                    const uint32_t g6 = (uint32_t)((p >> 5) & 0x3F);
+                    const uint32_t b5 = (uint32_t)(p & 0x1F);
+                    const uint32_t r8 = (r5 << 3) | (r5 >> 2);
+                    const uint32_t g8 = (g6 << 2) | (g6 >> 4);
+                    const uint32_t b8 = (b5 << 3) | (b5 >> 2);
+                    /* AndroidBitmap RGBA_8888 is byte-ordered R,G,B,A. On
+                     * little-endian the uint32 word is 0xAABBGGRR -- packing
+                     * as 0xAARRGGBB here swapped red and blue (eye veins came
+                     * out blue instead of red). */
+                    drow[x] = 0xFF000000u | (b8 << 16) | (g8 << 8) | r8;
                 } else {
                     drow[x] = 0u;
                 }
@@ -587,6 +608,7 @@ private:
         int y1 = y + h > h_ ? h_ : y + h;
         if (x1 <= x0 || y1 <= y0) return;
         if (trace_active_) traceRect(x0, y0, x1, y1);
+        if (bug_trace_active_) traceRectTo(trace_bug_mask_, x0, y0, x1, y1);
         for (int j = y0; j < y1; ++j) {
             uint16_t *row = buf_ + (size_t)j * w_;
             if (((x0 | x1) & 1) == 0) {
@@ -609,6 +631,7 @@ private:
         if (x1 > w_) x1 = w_;
         if (x1 <= x0) return;
         if (trace_active_) traceHLine(x0, y, x1);
+        if (bug_trace_active_) traceHLineTo(trace_bug_mask_, x0, y, x1);
         uint16_t *row = buf_ + (size_t)y * w_;
         for (int i = x0; i < x1; ++i) row[i] = c;
     }
@@ -664,11 +687,20 @@ private:
         trace_mask_ = nullptr;
         delete[] trace_outline_;
         trace_outline_ = nullptr;
+        delete[] trace_bug_mask_;
+        trace_bug_mask_ = nullptr;
         trace_active_ = false;
+        bug_trace_active_ = false;
     }
 
     void traceRect(int x0, int y0, int x1, int y1)
     {
+        traceRectTo(trace_mask_, x0, y0, x1, y1);
+    }
+
+    void traceRectTo(uint8_t *dst, int x0, int y0, int x1, int y1)
+    {
+        if (!dst) return;
         const float fx = (float)tw_ / (float)w_;
         const float fy = (float)th_ / (float)h_;
         int lx0 = (int)floorf((float)x0 * fx);
@@ -681,12 +713,18 @@ private:
         if (ly1 > th_) ly1 = th_;
         if (lx1 <= lx0 || ly1 <= ly0) return;
         for (int ly = ly0; ly < ly1; ++ly) {
-            memset(trace_mask_ + (size_t)ly * tw_ + lx0, 1, (size_t)(lx1 - lx0));
+            memset(dst + (size_t)ly * tw_ + lx0, 1, (size_t)(lx1 - lx0));
         }
     }
 
     void traceHLine(int x0, int y, int x1)
     {
+        traceHLineTo(trace_mask_, x0, y, x1);
+    }
+
+    void traceHLineTo(uint8_t *dst, int x0, int y, int x1)
+    {
+        if (!dst) return;
         const float fx = (float)tw_ / (float)w_;
         const float fy = (float)th_ / (float)h_;
         int ly = (int)floorf((float)y * fy);
@@ -696,7 +734,7 @@ private:
         if (lx1 <= lx0) return;
         if (lx0 < 0) lx0 = 0;
         if (lx1 > tw_) lx1 = tw_;
-        memset(trace_mask_ + (size_t)ly * tw_ + lx0, 1, (size_t)(lx1 - lx0));
+        memset(dst + (size_t)ly * tw_ + lx0, 1, (size_t)(lx1 - lx0));
     }
 
     int w_ = 0, h_ = 0;   /* device framebuffer */
@@ -709,6 +747,8 @@ private:
     uint16_t *buf_ = nullptr;
     uint8_t *trace_mask_ = nullptr;
     uint8_t *trace_outline_ = nullptr;
+    uint8_t *trace_bug_mask_ = nullptr;
     int tw_ = 0, th_ = 0;
     bool trace_active_ = false;
+    bool bug_trace_active_ = false;
 };

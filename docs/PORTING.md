@@ -253,3 +253,56 @@
   - 用 mask-bbox 在 1644×3840 竖屏下找到 touch window（PEEK 时最长约 398×2106），`adb input tap` 和人工点按均触发 `VenomDesktop: touch down ... hit=true` / `tap x1/x2/x3 at (...)` 日志；期间还看到 `VenomLlm: LLM HTTP 200` 与 `hivemind reply`，说明交互能一路走到 LLM 更新。
   - `adb shell am start .../.MainActivity` 返回游戏：`VenomDesktop: desktop pet mode exited`，两个 overlay 从 dumpsys 消失，焦点回 MainActivity，游戏继续渲染。`SYSTEM_ALERT_WINDOW` appop 保持 allow。
   - 长 PEEK 是 student-net 常返回 hide 所致，本次未改；测试看到 PEEK 可连续 1 分钟以上再回 OBSERVE。
+
+### v1.3.1（整体审查修复：颜色 / 小虫 / 触摸 / 旋转重置）
+
+- **ARGB 通道顺序修复**：`M5Canvas::exportSilhouetteArgb` 之前把 RGB565 展开后打包成 `0xAARRGGBB`，但
+  `AndroidBitmap` 的 `RGBA_8888` 是小端字节序 R,G,B,A（数值上是 `0xAABBGGRR`），导致红蓝互换
+  （眼睛血丝显示成蓝色）。现在打包为 `0xFF000000 | (b8<<16) | (g8<<8) | r8`，实机截图红色像素计数
+  `reddish=106, blueish=0`（修复前满屏蓝色血丝）。
+- **小虫显示修复（甲虫 + 飞虫）**：上游 `Renderer::render` 在 `beginOutlineTrace()` **之前**画
+  `PreyBugSystem::draw`，这些像素不在之前导出的 alpha mask 里，桌面模式下完全透明。现在：
+  - `M5Canvas` 新增独立 `trace_bug_mask_`、`beginBugTrace()/endBugTrace()`；`fillDevice/hlineDev` 在
+    bug trace 激活时同步记录到 bug mask。`Renderer.cpp` 把 `bugs->draw(*canvas)` 包在
+    `beginBugTrace/endBugTrace` 之间。
+  - `exportSilhouetteArgb` 的 alpha = `trace_mask_ || trace_outline_ || trace_bug_mask_`，所以
+    `BUG_CRAWLER`（甲虫，`drawCrawler`）和 `BUG_FLYER`（飞虫，`drawFlyer`）都会显示；两者共用同一
+    `PreyBugSystem::draw` 路径，mask 记录所有 `drawLine/fillCircle/drawPixel`。
+  - `hitSilhouette` / `silhouetteBBox` **不包含** bug mask：点小虫不算点本体，触摸窗也不会被小虫扩大。
+- **返回应用的 1.5s 死窗口修复**：移除 `desktopExitArmedAt` 时间阈值。权限页返回改为
+  `pendingDesktopEntry=true`，在 `MainActivity.onResume` 里消费后再 `enterDesktopPetMode()`（避免
+  同一次 onResume 立即退出）；`onNewIntent` 时若 `DesktopPetMode.active` 则立刻 `exit` 并
+  `gameView.resumeTicking()`。因此无论通知/App 图标在多早（<1.5s）打开，都能退出桌宠并恢复主循环。
+- **触摸窗按比例换算 + 取消逻辑**：native bbox / hit-test 是帧缓冲像素（1644×3840 或 3840×1644），
+  Runner 现在用 `screenW/nativeFrameWidth`、`screenH/nativeFrameHeight` 换算；`DesktopTouchView`
+  `onTouchEvent` 会记录 down 点/时间/pointerCount：移动超过 24dp、多指、按住 >600ms、UP 时未命中
+  真实剪影都取消点击（`ACTION_CANCEL` 也清理）。此前只检查 DOWN 的 hit，拖出本体/双指也会误算单击。
+- **无剪影时触摸窗不再吞左上角**：`DesktopTouchView` 初始带 `FLAG_NOT_TOUCHABLE`，不在有 bbox 时
+  一直保持 1×1 + NOT_TOUCHABLE；有 bbox 时清掉 NOT_TOUCHABLE 并放到缩放后的屏幕坐标。避免之前
+  无剪影时 1×1 可触摸窗在 (0,0) 吞点击。
+- **旋转时状态完整重置**：
+  - `SkeletonSystem::init()` 补全 reset：`is_hanging/is_bouncing_ball/is_rolling/is_bat_hang/is_peeking/
+    is_creeping_motion`、各 anchor/phase/bounce/roll/peek 参数、`launch_grace_timer`、
+    `flip_cooldown`、`active_motor_intent` 等全部归零；`CreatureAI::init()` 清 `demo_transitioning/
+    demo_target_state/demo_action_name`、pending/hesitation、`glass_impact_pending`、bounce/roll/peek
+    过渡量等。旋转（v1.2 的 `venom_set_orientation` 重用对象重 init）不再残留旧世界物理。
+  - `venom_tick` 内 IMU LPF、dizzy/tap 计数、prev_raw、prev_swallow、audio seq、dbg frames 加
+    `g_reset_motion_filters` 一次性复位（方向切换后首个 tick 清），避免旧轴向滤波/敲击误触发。
+- **BtnA 生理/神经副作用对齐**：上游 `main.cpp` 的 BtnA 会把 `btn_a_pressed` 传给
+  `physiology.update` 和 `ai.updateSensors`；Android `venom_trigger_impact_test` 现在设置一次性
+  `g_btn_a_pulse`，在下一 tick 以 true 传入两处并在用后清掉（物理双指/撞击测试路径补齐
+  triggerShock / triggerInteraction）。
+- **生命周期收尾**：`MainActivity.alive` 标记；`VenomService.onDestroy()` 在没有 Activity 时补
+  `AudioReader.stop()` + `NativeBridge.nativeShutdown()`（有 Activity 时保持原行为，不误关前台引擎）。
+- **审查确认的上游替代项（非回归）**：`WebConfigPortal` / `ConfigManager`（网页配网/网页控制台）未移植，
+  由悬浮调试台 + 系统联网/SharedPreferences 代替（不展示上游 `/api/neural` 的全部 8 维遥测，只显示
+  当前小模型 emotion/desire/behavior、能量、睡眠、LLM、网络等）；`main.cpp` 的串口 CLI（leak、
+  stim shake/sound、任意 symbol、screenshot、drive）没有等价 Android 命令（符号/演示/HUD 等由调试台
+  覆盖）；`M5.Speaker` 上游仅 setVolume 无播放逻辑；物理 BtnB/长按配网→触摸长按 HUD/四指调试台。
+- `MainActivity` 新增 `--ez bug true` 自动化钩子（启动时投一只小虫，便于验证桌宠 bug mask）。
+- **真机回归**（XQ-DQ72）：
+  - v1.3.1 安装后横屏（rotation 3）桌面模式启动，截图可见**洋红色飞虫**（`0xF81F`）显示在桌面上；
+    修复前相同构型小虫完全不可见。
+  - 进入桌宠后 0.45s 立即发送 `MainActivity` intent：日志 `desktop pet mode entered` → `desktop pet
+    mode exited`，焦点回 MainActivity，`dbg ... fps=112.2` 恢复，overlay mentions=0（无死窗口）。
+  - 触摸回归：3840×1644 横屏下日志确认 `hit raw=(2103,248) -> frame=(2103,248)`、`frame=3840x1644`、`screen=3840x1644`（缩放恒等，与 v1.3.0 已实机 `hit=true` 的路径一致）；移动/多指取消逻辑通过编译检查，未单独逐分支手测。

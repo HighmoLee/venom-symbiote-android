@@ -42,11 +42,47 @@ void SkeletonSystem::init() {
         rest_lengths[i] = 13.0f;
     }
 
+    /* Complete soft reset: init() is also used when the Android bridge swaps
+     * the world between portrait/landscape. Clearing only a subset left stale
+     * hanging/bouncing/rolling/peeking flags and anchors from the old world. */
     has_pull_target = false;
+    pull_target_x = start_x;
+    pull_target_y = start_y;
     pull_strength = 0.0f;
+    pull_timeout_timer = 0.0f;
+
+    is_creeping_motion = false;
+    creep_target_x = start_x;
+    creep_target_y = start_y;
+    creep_speed_mult = 1.0f;
+
+    is_hanging = false;
+    anchor_x = start_x;
+    anchor_y = 8.0f;
+    rope_len = SWING_ROPE_LENGTH;
+    swing_phase = 0.0f;
+    swing_angle = 0.0f;
+    swing_ang_vel = 0.0f;
+    is_rolling = false;
+    is_bouncing_ball = false;
+    bounce_squash_y = 1.0f;
+    bounce_stretch_x = 1.0f;
+    roll_angle = 0.0f;
+    is_bat_hang = false;
+    is_peeking = false;
+    peeking_offset = 0.0f;
+    peeking_edge = 2;
+
     flying_timer = 0.0f;
+    launch_grace_timer = 0.0f;
     sticky_clog_timer = 0.0f;
+    flip_cooldown = 0.0f;
+    creep_locomotion_phase = 0.0f;
     impact_occurred = false;
+    last_impact_speed = 0.0f;
+    impact_hit_x = start_x;
+    impact_hit_y = start_y;
+    active_motor_intent = nullptr;
 }
 
 void SkeletonSystem::setCreepingTarget(float tx, float ty, float speed) {

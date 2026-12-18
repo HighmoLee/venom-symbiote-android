@@ -6,6 +6,43 @@ CreatureAI::CreatureAI() {}
 void CreatureAI::init() {
     neural_core.init();
     student_net.runSelfTest();
+    /* Soft reinit (also used when the Android world rotates): drop transient
+     * action/demo/perception leftovers from the old world dimensions. */
+    pending_state = STATE_IDLE;
+    hesitation_timer = 0.0f;
+    is_bat_hang_sleeping = false;
+    glass_impact_pending = false;
+    recent_interaction_timer = 0.0f;
+    time_since_last_action = 0.0f;
+    last_imu_intensity = 0.0f;
+    last_imu_gx = 0.0f;
+    last_imu_gy = 1.0f;
+    last_total_g = 1.0f;
+    respiration_phase = 0.0f;
+    respiration_factor = 0.0f;
+    twitch_timer = 0.0f;
+    twitch_offset = 0.0f;
+    micro_behavior_timer = 0.0f;
+    crawl_force_x = 0.0f;
+    crawl_force_y = 0.0f;
+    crawl_step_count = 0;
+    crawl_shoot_timer = 0.0f;
+    startle_energy = 0.0f;
+    symbiote_ball.active = false;
+    bounce_jump_count = 0;
+    bounce_max_jumps = 3;
+    bounce_phase = 0;
+    bounce_timer = 0.0f;
+    roll_vx = 38.0f;
+    roll_bounces = 0;
+    peek_raise_timer = 0.0f;
+    peek_submerge_offset = 0.0f;
+    peek_is_raised = false;
+    peek_raise_interval = 3.0f;
+    demo_transitioning = false;
+    demo_transition_timer = 0.0f;
+    demo_target_state = STATE_IDLE;
+    demo_action_name = "";
     enterState(STATE_OBSERVE);
     state_duration = 1.2f; // 开机短暂观察 1.2s 即刻精神饱满出发探索自娱自乐！
 }
