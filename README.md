@@ -136,7 +136,7 @@ keyPassword=***
 参考 ESP-Mosaico 网页调试端的 CRT 终端风格做的 **游戏内半透明悬浮窗**（不是系统级悬浮窗，不需要额外权限）：
 
 - **收起态**：只在屏幕右侧留一条细长的绿色「● 调试台」贴边标签；点一下展开。
-- **展开态**：半透明深色圆角面板盖在游戏画面上（能透出背后的共生体），顶部是标题栏，**按住标题栏可拖动**；右上角「收起 ▸」贴边隐藏；返回键也是收起。
+- **展开态**：半透明深色圆角面板盖在游戏画面上（能透出背后的共生体），顶部是标题栏，**按住标题栏可拖动**；右上角「收起 ▸」贴边隐藏；系统返回键也是收起；**点面板外的任意区域也会收起**（面板打开时全屏透明 scrim 拦截，收起后 scrim 消失，游戏触摸恢复）。
 - **VITAL SIGNS / 生命体征**：状态+实时 fps、麦克风 dB、LLM 状态、网络在线/离线、当前主题徽章；下方显示能量、睡眠、小模型情绪/欲望/行为、当前模型、LLM 最近一次请求结果、最新心声。
 - **BEHAVIOUR / 行为注入**：12 个上游演示动作按钮 — 潜行 CRAWL / 蠕动 CREEP / 荡摆 SWING / 玩球 BALL / 窥视 PEEK / 休眠 SLEEP / 弹跳 BOUNCE / 翻滚 ROLL / 倒挂 BAT / 捕尘 DUST / 激怒 IRRITATE / 触碰应激 STIM；「喂一条心声」输入框 → 注入渲染器意识心流。
 - **HUNT / 捕食**：投放虫子、长舌 TONGUE、触手 TENTACLE、粘液 MUCUS（forceHunt 直接指定捕食动作）。
@@ -149,6 +149,7 @@ keyPassword=***
 ### 桌宠形态（Plan A）
 
 - 入口：悬浮调试台「DEBUG / 调试」→「桌宠形态 →」。第一次会跳到系统「显示在其他应用上层」页，允许后自动退回桌面；已授权则直接开启。也可以 `adb shell am start ... --ez desktop true`（测试）。
+- **现在离开应用自动进入桌宠**：按 Home/手势回桌面、或按系统返回键离开主界面（无权限时回退到旧行为/权限设置），都会自动进入桌宠形态；按返回键时若调试台展开，仍优先收起调试台。Android 13+ 使用 `OnBackInvokedCallback`（predictive back），旧系统用 `onBackPressed()`，两者同一处理；应用自己启动的系统权限页/浏览器链接不会误触发（通过 startActivity 抑制）。
 - 开启后 `VenomService` 继续前台保活，`DesktopPetMode` 接管引擎 tick（~60fps，按耗时调度）、加速度计和两个 overlay 窗口：全屏绘制层完全不可触摸（`FLAG_NOT_TOUCHABLE`），只有显示；小触摸窗随当前可见剪影的 bbox 移动。
 - 互动只在本体：`nativeHitTest(rawX, rawY)` 用 2× 逻辑剪影掩码判定，点击眼睛/身体/触手/白描边才算；空白角落不互动（但会被小窗吞掉不会落到底层）。单击/双击/三击走原来的 380ms 连击计时 → `nativeTapAt`。不做长按、多指等游戏内手势。
 - 透明输出：`nativeBlitFrameArgb` 逐设备像素把 RGB565 + trace mask/outline 转 ARGB8888，mask 外 alpha=0；背景/壁纸/其他应用都真实透出。PEEK 只露眼或触须时，bbox 也按实际可见剪影给出。
@@ -157,6 +158,7 @@ keyPassword=***
 - v1.3.2 修复桌宠抖动：对照上游主循环确认所有系统 update 都在；根因是桌宠循环只有 ~30fps，每帧约 21ms（其中 ARGB 导出 13.3ms）。现在 ARGB 导出改为 1/3 分辨率（1280×548 / 548×1280）后在 View 里放大 3×，导出降到 ~3.4ms；桌宠循环目标提到 ~60fps（实机 `venom` fps 58–61，dt 平均 16.7ms，tick 7.3ms + blit 3.4ms + touch 0.8ms）。另修复方向重置时 `prev_raw` 归零导致的假敲击（现在用当前样本初始化）。
 - v1.4.0：新增通用 Viewport 框架（见上）；短边 240→258 让本体/游戏内所有实体缩小 7.5%；`MetaballSystem::field_buffer` 改 `std::vector` 按动态 GRID 分配；ARGB 导出步长动态（X1V=3、1216×2688 模拟=2、低分辨率=1）并预计算 x 查找表；轨迹 mask 增量 bbox 让 outline/touch bbox 只扫轮廓范围；桌宠循环改为 `Choreographer` VSYNC 对齐（120Hz 隔帧 / 60Hz 每帧）。已用 `adb shell wm size 1216x2688` 模拟 RedMagic 分辨率验证：`viewport 2688x1216 -> logical 570x258, device 2688x1216, exportStep=2`，桌宠约 60fps。醒屏 X1V 实测约 50–62fps（熄屏/下拉通知栏时系统节流到 25–35fps，不算正常帧率）。
 - 退出：点通知或重新打开 App（`onResume` 检测 `DesktopPetMode.active` 后退出并 `GameView.resumeTicking()`）；通知文案变为「毒液共生体 · 桌宠形态 / 正在桌面漫游 · 点按返回应用」。
+- 通知栏在桌宠形态提供两个动作：**「返回应用」**（回到游戏并退出桌宠）与 **「关闭桌宠」**（只关闭桌宠浮层，不切回应用，通知恢复普通状态）。
 - 已知系统限制：Android 会把 application-overlay 的 alpha 限制在 **0.8**（本人已实测 `lp.alpha=1.0` 也被系统压到 0.8），所以桌宠是 80% 不透明；银行/DRM 等应用可能隐藏 overlay 或过滤触摸；锁屏/状态栏/输入法仍在上面；常驻 ~60fps 会比游戏内更耗电。
 - 仍需授权 `SYSTEM_ALERT_WINDOW`：正常入口自动跳设置；开发调试可 `adb shell appops set com.highmolee.venomsymbiote SYSTEM_ALERT_WINDOW allow`。
 

@@ -34,6 +34,8 @@ class MainActivity : Activity() {
     private var lastViewportW = 0
     private var lastViewportH = 0
     private var pendingDesktopEntry = false
+    private var suppressAutoDesktopOnLeave = false
+    private var backCallback: Any? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -75,6 +77,13 @@ class MainActivity : Activity() {
         startForegroundService()
         ensurePermissions()
         handleIntentExtras(intent)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val cb = android.window.OnBackInvokedCallback { handleSystemBack() }
+            backCallback = cb
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, cb)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -167,6 +176,29 @@ class MainActivity : Activity() {
         }
     }
 
+    /** Leaving via Home/task switch/our Back handler should enter desktop-pet mode. */
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (isFinishing || DesktopPetMode.active || pendingDesktopEntry || suppressAutoDesktopOnLeave) return
+        if (!Settings.canDrawOverlays(this)) {
+            Log.i(TAG, "leave app: overlay permission not granted, staying in normal mode")
+            return
+        }
+        enterDesktopPetMode()
+    }
+
+    /** Our own jumps to external settings/browser must not trigger auto desktop mode. */
+    override fun startActivity(intent: Intent) {
+        suppressAutoDesktopOnLeave = true
+        super.startActivity(intent)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun startActivityForResult(intent: Intent, requestCode: Int) {
+        suppressAutoDesktopOnLeave = true
+        super.startActivityForResult(intent, requestCode)
+    }
+
     override fun onResume() {
         super.onResume()
         if (pendingDesktopEntry) {
@@ -180,6 +212,7 @@ class MainActivity : Activity() {
         }
         if (this::gameView.isInitialized) gameView.resumeTicking()
         if (this::console.isInitialized) syncOrientationFromDisplay()
+        suppressAutoDesktopOnLeave = false
     }
 
     /** Called by the floating console's "桌宠形态" button. */
@@ -350,12 +383,26 @@ class MainActivity : Activity() {
 
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
+        handleSystemBack()
+    }
+
+    /** Android 13+ predictive-back entry point + legacy Back fallback. */
+    private fun handleSystemBack() {
         if (this::console.isInitialized && console.handleBack()) return
-        super.onBackPressed()
+        // System Back exits into desktop-pet mode instead of finishing the
+        // activity; the pet overlay remains, and the notification can close it.
+        if (!DesktopPetMode.active) requestDesktopPetMode()
     }
 
     override fun onDestroy() {
         alive = false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            try {
+                (backCallback as? android.window.OnBackInvokedCallback)?.let {
+                    onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it)
+                }
+            } catch (_: Throwable) {}
+        }
         if (this::console.isInitialized) console.dispose()
         if (DesktopPetMode.active) {
             // The overlay is now the engine host; the foreground service keeps

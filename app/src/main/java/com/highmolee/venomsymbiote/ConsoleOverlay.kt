@@ -89,6 +89,7 @@ class ConsoleOverlay(
 
     private val panel: LinearLayout
     private val edgeTab: TextView
+    private val scrim: View
     private val content: LinearLayout
 
     private lateinit var chipState: TextView
@@ -334,6 +335,18 @@ class ConsoleOverlay(
             background = roundBg(Color.argb(210, 6, 14, 7), Color.argb(130, 141, 255, 42), 1f, 10f)
             setOnClickListener { show() }
         }
+
+        // Full-screen transparent catcher behind the panel: while the console
+        // is open, a tap outside the panel collapses it to the edge tab. It is
+        // GONE when collapsed, so game touches pass through normally.
+        scrim = View(activity).apply {
+            setBackgroundColor(Color.TRANSPARENT)
+            isClickable = true
+            setOnClickListener { collapse() }
+            visibility = View.GONE
+        }
+        addView(scrim, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
         addView(edgeTab, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -749,6 +762,7 @@ class ConsoleOverlay(
     }
 
     fun show() {
+        scrim.visibility = View.VISIBLE
         panel.visibility = View.VISIBLE
         edgeTab.visibility = View.GONE
         panel.bringToFront()
@@ -756,6 +770,7 @@ class ConsoleOverlay(
     }
 
     fun collapse() {
+        scrim.visibility = View.GONE
         panel.visibility = View.GONE
         edgeTab.visibility = View.VISIBLE
         edgeTab.bringToFront()

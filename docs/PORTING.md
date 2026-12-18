@@ -360,3 +360,29 @@
     → ~60fps；截图正常显示 2688×1216 的壁纸+剪影。测试后 `wm size reset` 已恢复 1644×3840。
   - 说明：RedMagic 12 Pro+ 真机结果尚待用户确认；不同厂商 ROM 的窗口/传感器限制未逐一测试。测试用的临时 tick stats 日志已移除。
 - README 已同步：不再声称 240×561/1644×3840 固定，更新了「通用视口适配」「桌宠形态」「已知限制」等段落。
+
+### v1.5.0（调试台外点收起 + 离开自动桌宠 + 通知关闭桌宠）
+
+- **调试台点外部收起**：`ConsoleOverlay` 新增全屏透明 `scrim` View，次序在 `edgeTab`/`panel` 之下（index 0）。`show()` 时
+  `scrim VISIBLE`；`collapse()`/`handleBack()` 时 GONE。scrim `isClickable=true`，点击即 `collapse()`；折叠状态 GONE，
+  不影响四指调试台边缘 tab、拖拽 panel 或游戏触摸。无需改 GameView 的手势分发。
+- **离开主界面自动进入桌宠**：
+  - `MainActivity.onUserLeaveHint()`：非 finishing/非桌宠已激活/非权限流程/非自家外跳时，若已有 `SYSTEM_ALERT_WINDOW`
+    权限就调用 `enterDesktopPetMode()`（`DesktopPetMode.enter` + `moveTaskToBack`）。覆盖 Home 键、手势返回桌面、切换其他 app。
+  - `onBackPressed()`：调试台展开时先收起（不变）；否则不再 `super.onBackPressed()` 结束 Activity，而是 `requestDesktopPetMode()`；
+    已有权限 → 进入桌宠；无权限 → 跳权限页，授权返回后 `pendingDesktopEntry` 在 onResume 进入桌宠。
+  - Android 13+（target36 / 本机 Android 17）：系统默认走 predictive-back，`onBackPressed()` 不一定被调用，实测按 Back 直接回桌面且未进入桌宠。
+    已加 `OnBackInvokedCallback`（`onCreate` 注册、`onDestroy` 注销）并把 `android:enableOnBackInvokedCallback="true"` 写入 application；
+    旧系统保留 `onBackPressed()` fallback，两者都调用同一个 `handleSystemBack()`。实测 Back 后 `VenomDesktop: desktop pet mode entered`，
+    焦点回 launcher，overlay 存在。
+  - 新增 `suppressAutoDesktopOnLeave`：覆盖 `startActivity(Intent)` / `startActivityForResult(Intent,int)` 时置 true，`onResume` 末尾清 false；
+    因此从调试台打开 DeepSeek Key 链接/权限页等自家跳转不会因为 onUserLeaveHint 误触桌宠。
+  - 注意：桌宠激活时 `onBackPressed` 不调用 finish；Activity 留在后台，Service/overlay 持续，返回应用仍走 `onResume` 退出桌宠。
+- **通知栏「关闭桌宠」**：`VenomService` 新增 `ACTION_EXIT_DESKTOP="com.highmolee.venomsymbiote.EXIT_DESKTOP"`；
+  `buildNotification()` 在桌宠状态增加第二个 action「关闭桌宠」（PendingIntent.getService requestCode=2 → onStartCommand 收到 action
+  后 `DesktopPetMode.exit(applicationContext)`，不拉回 Activity）；原「返回应用」action 仍打开 MainActivity → onResume 退出桌宠。
+  两动作使用同一 `ic_stat_venom` 小图标。
+- 版本：v1.5.0 / versionCode 13；编译验证后需在 X1V 实测（调试台外点、Home/返回自动桌宠、通知栏 action、桌宠关闭后通知复原）。
+- 真机验证（XQ-DQ72 / Android 17）：点调试台面板外左侧 → 面板收起只剩右侧调试台标签（截图确认）；按 Home → `desktop pet mode entered`/Launcher焦点/overlay在；
+  返回 App 后按系统 Back → 自动进入桌宠（overlay在/Launcher焦点）；通知栏展开「静音」区可见「毒液共生体 · 桌宠形态」+「返回应用」「关闭桌宠」两个按钮，
+  点「关闭桌宠」→ `desktop pet mode exited`、overlay mentions=0、聚焦仍为 NotificationShade（没有切回 App），通知恢复正常文案。

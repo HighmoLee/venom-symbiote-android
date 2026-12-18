@@ -14,6 +14,7 @@ class VenomService : Service() {
     companion object {
         const val CHANNEL_ID = "venom_alive"
         const val NOTIFICATION_ID = 0x56454E
+        const val ACTION_EXIT_DESKTOP = "com.highmolee.venomsymbiote.EXIT_DESKTOP"
         @Volatile var instance: VenomService? = null
     }
 
@@ -60,11 +61,19 @@ class VenomService : Service() {
             .setOngoing(true)
             .setCategory(Notification.CATEGORY_SERVICE)
         if (DesktopPetMode.active) {
+            val exit = Intent(this, VenomService::class.java).apply {
+                action = ACTION_EXIT_DESKTOP
+            }
+            val exitPi = PendingIntent.getService(this, 2, exit,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
             b.setContentTitle("毒液共生体 · 桌宠形态")
             b.setContentText("正在桌面漫游 · 点按返回应用")
             b.addAction(Notification.Action.Builder(
                 android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_stat_venom),
                 "返回应用", pi).build())
+            b.addAction(Notification.Action.Builder(
+                android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_stat_venom),
+                "关闭桌宠", exitPi).build())
         } else {
             b.setContentTitle("毒液共生体")
             b.setContentText("共生体正在运行")
@@ -76,6 +85,10 @@ class VenomService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_EXIT_DESKTOP) {
+            DesktopPetMode.exit(applicationContext)
+            return START_STICKY
+        }
         // Optional automation hook: adb shell am startservice ... --es demo crawl
         val demo = intent?.getStringExtra("demo")
         if (!demo.isNullOrEmpty()) {
