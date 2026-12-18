@@ -74,6 +74,65 @@ public:
         if (buf_) {
             memset(buf_, 0, (size_t)w_ * (size_t)h_ * sizeof(uint16_t));
         }
+        /* Silhouette trace buffers at 2x logical resolution (480x1122): used to
+         * draw a crisp, theme-independent outline around the symbiote. */
+        tw_ = vw_ * 2;
+        th_ = vh_ * 2;
+        trace_mask_ = new (std::nothrow) uint8_t[(size_t)tw_ * (size_t)th_];
+        trace_outline_ = new (std::nothrow) uint8_t[(size_t)tw_ * (size_t)th_];
+        trace_active_ = false;
+    }
+
+    /* Start recording everything drawn (body / tentacles / predator / eye) into
+     * a logical-resolution silhouette mask. Call endOutlineTrace() to expand
+     * that mask by one trace cell and paint the expansion in the given color. */
+    void beginOutlineTrace()
+    {
+        if (!trace_mask_ || !trace_outline_) return;
+        memset(trace_mask_, 0, (size_t)tw_ * (size_t)th_);
+        trace_active_ = true;
+    }
+
+    void endOutlineTrace(uint16_t color)
+    {
+        trace_active_ = false;
+        if (!trace_mask_ || !trace_outline_ || !buf_) return;
+        const int TW = tw_, TH = th_;
+        uint8_t *m = trace_mask_;
+        uint8_t *out = trace_outline_;
+        memset(out, 0, (size_t)TW * TH);
+        for (int y = 1; y < TH - 1; ++y) {
+            const uint8_t *row = m + (size_t)y * TW;
+            const uint8_t *up = m + (size_t)(y - 1) * TW;
+            const uint8_t *dn = m + (size_t)(y + 1) * TW;
+            uint8_t *orow = out + (size_t)y * TW;
+            for (int x = 1; x < TW - 1; ++x) {
+                if (row[x]) continue;
+                if (row[x - 1] || row[x + 1] || up[x - 1] || up[x] || up[x + 1] ||
+                    dn[x - 1] || dn[x] || dn[x + 1]) {
+                    orow[x] = 1;
+                }
+            }
+        }
+        const float fx = (float)w_ / (float)TW;
+        const float fy = (float)h_ / (float)TH;
+        for (int y = 0; y < TH; ++y) {
+            const uint8_t *orow = out + (size_t)y * TW;
+            const int dy0 = (int)floorf((float)y * fy);
+            int dy1 = (int)floorf((float)(y + 1) * fy);
+            if (dy1 <= dy0) dy1 = dy0 + 1;
+            int x = 0;
+            while (x < TW) {
+                if (!orow[x]) { ++x; continue; }
+                int x2 = x + 1;
+                while (x2 < TW && orow[x2]) ++x2;
+                const int dx0 = (int)floorf((float)x * fx);
+                int dx1 = (int)floorf((float)x2 * fx);
+                if (dx1 <= dx0) dx1 = dx0 + 1;
+                fillDevice(dx0, dy0, dx1 - dx0, dy1 - dy0, color);
+                x = x2;
+            }
+        }
     }
 
     void setPsram(bool) {}
@@ -446,6 +505,7 @@ private:
         int x1 = x + w > w_ ? w_ : x + w;
         int y1 = y + h > h_ ? h_ : y + h;
         if (x1 <= x0 || y1 <= y0) return;
+        if (trace_active_) traceRect(x0, y0, x1, y1);
         for (int j = y0; j < y1; ++j) {
             uint16_t *row = buf_ + (size_t)j * w_;
             if (((x0 | x1) & 1) == 0) {
@@ -467,6 +527,7 @@ private:
         if (x0 < 0) x0 = 0;
         if (x1 > w_) x1 = w_;
         if (x1 <= x0) return;
+        if (trace_active_) traceHLine(x0, y, x1);
         uint16_t *row = buf_ + (size_t)y * w_;
         for (int i = x0; i < x1; ++i) row[i] = c;
     }
@@ -518,6 +579,43 @@ private:
     {
         delete[] buf_;
         buf_ = nullptr;
+        delete[] trace_mask_;
+        trace_mask_ = nullptr;
+        delete[] trace_outline_;
+        trace_outline_ = nullptr;
+        trace_active_ = false;
+    }
+
+    void traceRect(int x0, int y0, int x1, int y1)
+    {
+        const float fx = (float)tw_ / (float)w_;
+        const float fy = (float)th_ / (float)h_;
+        int lx0 = (int)floorf((float)x0 * fx);
+        int lx1 = (int)ceilf((float)x1 * fx);
+        int ly0 = (int)floorf((float)y0 * fy);
+        int ly1 = (int)ceilf((float)y1 * fy);
+        if (lx0 < 0) lx0 = 0;
+        if (ly0 < 0) ly0 = 0;
+        if (lx1 > tw_) lx1 = tw_;
+        if (ly1 > th_) ly1 = th_;
+        if (lx1 <= lx0 || ly1 <= ly0) return;
+        for (int ly = ly0; ly < ly1; ++ly) {
+            memset(trace_mask_ + (size_t)ly * tw_ + lx0, 1, (size_t)(lx1 - lx0));
+        }
+    }
+
+    void traceHLine(int x0, int y, int x1)
+    {
+        const float fx = (float)tw_ / (float)w_;
+        const float fy = (float)th_ / (float)h_;
+        int ly = (int)floorf((float)y * fy);
+        if (ly < 0 || ly >= th_) return;
+        int lx0 = (int)floorf((float)x0 * fx);
+        int lx1 = (int)ceilf((float)x1 * fx);
+        if (lx1 <= lx0) return;
+        if (lx0 < 0) lx0 = 0;
+        if (lx1 > tw_) lx1 = tw_;
+        memset(trace_mask_ + (size_t)ly * tw_ + lx0, 1, (size_t)(lx1 - lx0));
     }
 
     int w_ = 0, h_ = 0;   /* device framebuffer */
@@ -528,4 +626,8 @@ private:
     int cursor_x_ = 0, cursor_y_ = 0;
     int last_end_x_ = 0;
     uint16_t *buf_ = nullptr;
+    uint8_t *trace_mask_ = nullptr;
+    uint8_t *trace_outline_ = nullptr;
+    int tw_ = 0, th_ = 0;
+    bool trace_active_ = false;
 };

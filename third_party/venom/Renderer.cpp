@@ -547,6 +547,12 @@ void Renderer::render(const SkeletonSystem &skeleton, const MetaballSystem &meta
         bugs->draw(*canvas);
     }
 
+    // Android port: record the union silhouette of body + tentacles + predator
+    // effects + eye, then paint a light outline just outside it. This keeps the
+    // black symbiote readable on the pure-black OLED theme (and adds the same
+    // rim-light look as the ESP32 port's outline).
+    canvas->beginOutlineTrace();
+
     // 绘制标量场肉身与 Voronoi 细胞
     renderFieldAndVoronoi(metaballs, voronoi, physiology, ai.isSleeping());
 
@@ -556,6 +562,8 @@ void Renderer::render(const SkeletonSystem &skeleton, const MetaballSystem &meta
         predator->draw(*canvas);
     }
     eye.draw(*canvas, physiology);
+
+    canvas->endOutlineTrace(0xEFFF);  // cool near-white rim, 1 trace cell (~0.5 logical px)
 
     // 暴躁撞击玻璃裂纹、破洞及穿出破洞的触手（置于前景之上、HUD之下）
     renderGlassCrackAndBreakthrough(skeleton);
