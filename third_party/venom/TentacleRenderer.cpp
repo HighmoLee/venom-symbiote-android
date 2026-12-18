@@ -1,6 +1,25 @@
 #include "TentacleRenderer.h"
 #include <cmath>
 
+namespace {
+/* Sample a quadratic Bezier and hand it to M5Canvas::fillRibbon(). The native
+ * canvas draws a continuous tapered tube instead of the old stack of 1-logical-
+ * pixel strokes (which looked like strands of hair at phone resolution). */
+void ribbonQuadratic(M5Canvas &canvas, float x0, float y0, float cx, float cy,
+                     float x1, float y1, float width0, float width1, uint16_t color)
+{
+    constexpr int N = 24;
+    float pts[N * 2];
+    for (int i = 0; i < N; ++i) {
+        const float t = (float)i / (float)(N - 1);
+        const float m = 1.0f - t;
+        pts[i * 2] = m * m * x0 + 2.0f * m * t * cx + t * t * x1;
+        pts[i * 2 + 1] = m * m * y0 + 2.0f * m * t * cy + t * t * y1;
+    }
+    canvas.fillRibbon(pts, N, width0, width1, color);
+}
+}  // namespace
+
 TentacleRenderer::TentacleRenderer() {
     for (int i = 0; i < MAX_TENTACLES; ++i) tentacles[i].active = false;
     grapple.active = false;
@@ -88,11 +107,9 @@ void TentacleRenderer::drawMicroTentacles(M5Canvas &canvas, const SkeletonSystem
         int itx = (int)std::round(mt.tip_x);
         int ity = (int)std::round(mt.tip_y);
 
-        // 绘制纯黑锥形流体肉足 (根部 3px 渐变收细至尖端，无任何发光圆点，完全消除密恐)
-        for (int off = -1; off <= 1; ++off) {
-            canvas.drawLine(ibx + off, iby, itx, ity, COLOR_VENOM_CORE);
-            canvas.drawLine(ibx, iby + off, itx, ity, COLOR_VENOM_CORE);
-        }
+        // 绘制纯黑锥形流体肉足：一根连续收细的软管（不再是三根并排细丝）
+        const float pts[4] = {bx, by, mt.tip_x, mt.tip_y};
+        canvas.fillRibbon(pts, 2, 3.2f, 0.7f, COLOR_VENOM_CORE);
         canvas.drawPixel((ibx + itx) / 2, (iby + ity) / 2, COLOR_DITHER_GRAY); // 柔和微反光线
     }
 }
@@ -462,22 +479,9 @@ void TentacleRenderer::drawGrappleTendril(M5Canvas &canvas) const {
     // 【1. 荡秋千专用：牛顿摆共生体吊索与天花板吸附利爪 (风格与主功能触手 100% 统一)】
     if (grapple.stage == GRAPPLE_SWING || grapple.stage == GRAPPLE_SWING_HOIST || grapple.stage == GRAPPLE_SWING_SHOOT) {
         // 1.1 绘制从身体 (sx, sy) 到当前爪部 (hx, hy) 平滑渐细的纯黑肌肉吊索 (无任何白线)
-        constexpr int SWING_SEGMENTS = 10;
-        float prev_x = sx, prev_y = sy;
-        for (int step = 1; step <= SWING_SEGMENTS; ++step) {
-            float s = (float)step / (float)SWING_SEGMENTS;
-            float cur_x = sx + (hx - sx) * s;
-            float cur_y = sy + (hy - sy) * s;
-
-            // 根部 10px 逐渐过渡到天花板端 5px
-            int thickness = (int)std::round(10.0f * (1.0f - s * 0.50f));
-            for (int off = -thickness / 2; off <= thickness / 2; ++off) {
-                canvas.drawLine((int)prev_x + off, (int)prev_y, (int)cur_x + off, (int)cur_y, COLOR_VENOM_CORE);
-                canvas.drawLine((int)prev_x, (int)prev_y + off, (int)cur_x, (int)cur_y + off, COLOR_VENOM_CORE);
-            }
-            prev_x = cur_x;
-            prev_y = cur_y;
-        }
+        // 平滑渐细的肌肉吊索（根部 10 -> 天花板端 5 逻辑像素），一笔连续无接缝
+        const float pts[4] = {sx, sy, hx, hy};
+        canvas.fillRibbon(pts, 2, 10.0f, 5.0f, COLOR_VENOM_CORE);
 
         // 1.2 绘制吸附掌心肉垫
         int palm_y = (int)hy;
@@ -492,10 +496,8 @@ void TentacleRenderer::drawGrappleTendril(M5Canvas &canvas) const {
                 float fx = hx + std::cos(ca) * (9.5f * grapple.palm_spread);
                 float fy = palm_y + std::sin(ca) * (8.0f * grapple.palm_spread);
 
-                for (int off = -1; off <= 1; ++off) {
-                    canvas.drawLine((int)hx + off, palm_y, (int)fx + off, (int)fy, COLOR_VENOM_CORE);
-                    canvas.drawLine((int)hx, palm_y + off, (int)fx, (int)fy + off, COLOR_VENOM_CORE);
-                }
+                const float claw[4] = {hx, (float)palm_y, fx, fy};
+                canvas.fillRibbon(claw, 2, 3.4f, 0.9f, COLOR_VENOM_CORE);
                 canvas.drawPixel((int)fx, (int)fy, COLOR_GLOW_CYAN); // 爪尖微光
             }
         }
@@ -506,29 +508,7 @@ void TentacleRenderer::drawGrappleTendril(M5Canvas &canvas) const {
     float cx = (sx + hx) * 0.5f + grapple.ctrl_offset_x * (1.0f - grapple.pull_progress);
     float cy = (sy + hy) * 0.5f + grapple.ctrl_offset_y * (1.0f - grapple.pull_progress);
 
-    constexpr int SEGMENTS = 10;
-    float prev_x = sx, prev_y = sy;
-
-    for (int step = 1; step <= SEGMENTS; ++step) {
-        float s = (float)step / (float)SEGMENTS;
-        float one_minus_s = 1.0f - s;
-
-        float cur_x = one_minus_s * one_minus_s * sx +
-                      2.0f * one_minus_s * s * cx +
-                      s * s * hx;
-        float cur_y = one_minus_s * one_minus_s * sy +
-                      2.0f * one_minus_s * s * cy +
-                      s * s * hy;
-
-        int thickness = (int)std::round(11.0f * (1.0f - s * 0.40f));
-        for (int off = -thickness / 2; off <= thickness / 2; ++off) {
-            canvas.drawLine((int)prev_x + off, (int)prev_y, (int)cur_x + off, (int)cur_y, COLOR_VENOM_CORE);
-            canvas.drawLine((int)prev_x, (int)prev_y + off, (int)cur_x, (int)cur_y + off, COLOR_VENOM_CORE);
-        }
-
-        prev_x = cur_x;
-        prev_y = cur_y;
-    }
+    ribbonQuadratic(canvas, sx, sy, cx, cy, hx, hy, 11.0f, 6.6f, COLOR_VENOM_CORE);
 
     // 绘制目的地掌心肉垫
     int palm_r = (int)std::round(6.0f + grapple.palm_spread * 2.5f);
@@ -546,10 +526,8 @@ void TentacleRenderer::drawGrappleTendril(M5Canvas &canvas) const {
             float fx = hx + std::cos(f_angle) * finger_len;
             float fy = hy + std::sin(f_angle) * finger_len;
 
-            for (int off = -1; off <= 1; ++off) {
-                canvas.drawLine((int)hx + off, (int)hy, (int)fx + off, (int)fy, COLOR_VENOM_CORE);
-                canvas.drawLine((int)hx, (int)hy + off, (int)fx, (int)fy + off, COLOR_VENOM_CORE);
-            }
+            const float claw[4] = {hx, hy, fx, fy};
+            canvas.fillRibbon(claw, 2, 3.4f, 0.9f, COLOR_VENOM_CORE);
         }
     }
 }
@@ -566,29 +544,7 @@ void TentacleRenderer::draw(M5Canvas &canvas, const SkeletonSystem &skeleton) co
         const Tentacle &t = tentacles[i];
         if (!t.active || t.length_progress < 0.05f) continue;
 
-        constexpr int SEGMENTS = 8;
-        float prev_x = t.start_x;
-        float prev_y = t.start_y;
-
-        for (int step = 1; step <= SEGMENTS; ++step) {
-            float s = (float)step / (float)SEGMENTS;
-            float one_minus_s = 1.0f - s;
-
-            float cur_x = one_minus_s * one_minus_s * t.start_x +
-                          2.0f * one_minus_s * s * t.ctrl_x +
-                          s * s * t.end_x;
-            float cur_y = one_minus_s * one_minus_s * t.start_y +
-                          2.0f * one_minus_s * s * t.ctrl_y +
-                          s * s * t.end_y;
-
-            int thickness = (int)std::round(t.base_thickness * (1.0f - s * 0.6f));
-            for (int off = -thickness / 2; off <= thickness / 2; ++off) {
-                canvas.drawLine((int)prev_x + off, (int)prev_y, (int)cur_x + off, (int)cur_y, COLOR_VENOM_CORE);
-                canvas.drawLine((int)prev_x, (int)prev_y + off, (int)cur_x, (int)cur_y + off, COLOR_VENOM_CORE);
-            }
-
-            prev_x = cur_x;
-            prev_y = cur_y;
-        }
+        ribbonQuadratic(canvas, t.start_x, t.start_y, t.ctrl_x, t.ctrl_y, t.end_x, t.end_y,
+                        t.base_thickness, t.base_thickness * 0.4f, COLOR_VENOM_CORE);
     }
 }

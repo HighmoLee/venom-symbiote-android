@@ -137,9 +137,7 @@ public:
         int ay = (int)lroundf((float)y0 * sy_);
         int bx = (int)lroundf((float)x1 * sx_);
         int by = (int)lroundf((float)y1 * sy_);
-        int th = (int)lroundf(sx_ * 0.5f);
-        if (th < 1) th = 1;
-        thickLine(ax, ay, bx, by, th, c);
+        thickLine(ax, ay, bx, by, lineThickness(), c);
     }
 
     void fillRect(int x, int y, int w, int h, uint16_t c)
@@ -251,6 +249,53 @@ public:
         }
     }
 
+    /* Smooth variable-width ribbon through a logical-space polyline.
+     * xy is interleaved (x0,y0,x1,y1,...). The upstream tentacle renderer
+     * used stacks of 1px drawLine() strokes to fake a thick limb; doing that
+     * at native resolution gives visible steps when the rounded thickness
+     * changes per segment. This draws a continuous tapered tube (union of
+     * discs sampled along the path) in device pixels instead. */
+    void fillRibbon(const float *xy, int count, float width_start, float width_end, uint16_t c)
+    {
+        if (!buf_ || !xy || count < 2) return;
+        const int MAXP = 128;
+        if (count > MAXP) count = MAXP;
+        float dx_[MAXP], dy_[MAXP], cum_[MAXP];
+        cum_[0] = 0.0f;
+        for (int i = 0; i < count; ++i) {
+            dx_[i] = xy[i * 2] * sx_;
+            dy_[i] = xy[i * 2 + 1] * sy_;
+            if (i > 0) {
+                cum_[i] = cum_[i - 1] + sqrtf((dx_[i] - dx_[i - 1]) * (dx_[i] - dx_[i - 1]) +
+                                              (dy_[i] - dy_[i - 1]) * (dy_[i] - dy_[i - 1]));
+            }
+        }
+        const float total = cum_[count - 1];
+        if (total <= 0.01f) {
+            float r = std::max(1.0f, std::max(width_start, width_end) * 0.5f * sx_);
+            discDev(dx_[0], dy_[0], r, c);
+            return;
+        }
+        for (int i = 0; i < count - 1; ++i) {
+            const float seg = cum_[i + 1] - cum_[i];
+            if (seg <= 0.001f) continue;
+            const float mid_t = (cum_[i] + seg * 0.5f) / total;
+            const float mid_rad = (width_start + (width_end - width_start) * mid_t) * 0.5f * sx_;
+            int steps = (int)ceilf(seg / std::max(1.2f, mid_rad * 0.45f));
+            if (steps < 1) steps = 1;
+            if (steps > 64) steps = 64;
+            for (int k = 0; k <= steps; ++k) {
+                const float local = (float)k / (float)steps;
+                const float t = (cum_[i] + seg * local) / total;
+                const float rad = std::max(0.8f, (width_start + (width_end - width_start) * t) * 0.5f * sx_);
+                const float cx = dx_[i] + (dx_[i + 1] - dx_[i]) * local;
+                const float cy = dy_[i] + (dy_[i + 1] - dy_[i]) * local;
+                discDev(cx, cy, rad, c);
+            }
+        }
+        discDev(dx_[count - 1], dy_[count - 1], std::max(0.8f, width_end * 0.5f * sx_), c);
+    }
+
     /* Fast translucent darkening used by the upstream HUD panels (logical rect). */
     void dimRect(int x, int y, int w, int h)
     {
@@ -352,7 +397,12 @@ public:
 private:
     int lineThickness() const
     {
-        int t = (int)lroundf(sx_ * 0.5f);
+        /* One logical pixel is ~6.85 device pixels here (1644 / 240). The
+         * upstream tentacle renderer builds thick limbs by drawing many
+         * drawLine() strokes offset by one *logical* pixel. Those strokes have
+         * to touch/overlap; a half-pixel-thick line left gaps between them and
+         * every tentacle looked like a bundle of hair strands. */
+        int t = (int)lroundf(sx_);
         return t < 1 ? 1 : t;
     }
 
@@ -446,6 +496,21 @@ private:
                 err += dx;
                 y0 += sy;
             }
+        }
+    }
+
+    void discDev(float cx, float cy, float r, uint16_t c)
+    {
+        int y0 = (int)floorf(cy - r);
+        int y1 = (int)ceilf(cy + r);
+        if (y0 < 0) y0 = 0;
+        if (y1 >= h_) y1 = h_ - 1;
+        for (int y = y0; y <= y1; ++y) {
+            const float dy = (float)y + 0.5f - cy;
+            const float rr = r * r - dy * dy;
+            if (rr <= 0.0f) continue;
+            const float half = sqrtf(rr);
+            hlineDev((int)floorf(cx - half), y, (int)ceilf(cx + half), c);
         }
     }
 
