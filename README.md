@@ -1,0 +1,202 @@
+# 毒液共生体 · Android 移植版
+
+![License](https://img.shields.io/badge/license-MIT-green)
+![Platform](https://img.shields.io/badge/platform-Android%2010%2B-blue)
+![NDK](https://img.shields.io/badge/NDK-r28c-orange)
+![Native](https://img.shields.io/badge/native-1644%C3%973840-brightgreen)
+![Tested](https://img.shields.io/badge/tested%20on-Xperia%201%20V-success)
+![AI](https://img.shields.io/badge/generated%20by-AI-purple)
+
+> **这是一个移植作品。**
+>
+> 原作：[`nongxl/venom_esp32`](https://github.com/nongxl/venom_esp32)（MIT License）—— 一个跑在 M5StickS3（240×135）上、用 metaball 标量场实时渲染的"毒液共生体"电子宠物。
+> 本仓库以原作 **`126445dc1a830a7db8bfd04a756f6188a5697a32`（2026-12-16）** 为唯一基线，移植到 Android；**不基于**此前 ESP32 移植版修改，也不改动 ESP32 仓库。
+> 行为、小模型、美术表现与文案设计归功于原作者 nongxl。
+>
+> **本项目由 AI 编程助手（DeepSeek Harness）生成**，人类作者负责需求、真机验证与发布决定。
+> **已在真实 Android 手机上验证**：Sony Xperia 1 V（XQ-DQ72，Android 17 / API 37，1644×3840 原生分辨率）上跑通原生分辨率渲染、触摸、IMU、麦克风、震动、存档、设置页、前台保活与 LLM 往返（用本地假端点验证）。
+>
+> 喜欢它请先给原项目点 Star：<https://github.com/nongxl/venom_esp32>。
+
+| 悬挂 SWING + HUD / 意识心流 | 爬行 CRAWL |
+|---|---|
+| <img src="docs/screenshots/hud-swing.png" width="280"> | <img src="docs/screenshots/crawl.png" width="280"> |
+
+| 设置页（程序化 UI） |
+|---|
+| <img src="docs/screenshots/settings.png" width="280"> |
+
+## 这是什么
+
+一团养在手机 OLED 玻璃后面的外星共生体：
+
+- **原生分辨率画面**：引擎在 1644×3840 的 RGB565 帧缓冲里逐图元直接光栅化（不是先画 480×480 再糊上去放大）；
+- **完整的 126445dc 引擎**：端侧小模型大脑（40 维输入 → 2×64 MLP → 7 情绪 / 8 欲望 / 11 行为 + 7 动作参数）、撞击物理、程序化玻璃裂纹、破洞与碎玻璃、屏幕花屏、触手穿屏、破洞行为；
+- **流体身体 / 触手 / 眼睛 / 小虫生态**：与上游相同的标量场、骨架动力学、捕食、睡觉、悬挂、翻滚等状态机；
+- **感知**：加速度计（甩飞、眩晕、敲击、倒置）、麦克风（8 kHz 16-bit 麦克风块 → 5 频段 Goertzel + dB 自适应底噪）、触觉反馈（6 种上游震动模式 → Android `VibrationEffect` 近似）；
+- **记忆**：与上游相同的 `VEN2` 状态结构体（生理、8 维驱动、关系、小模型长期记忆 EMA），每 90 秒按变化阈值落盘到应用私有文件；
+- **母星共鸣 LLM**：沿用上游 126445dc 的"母星"提示词与解析语义（`notes` + `expression_urge` / `resentment_delta` / `trust_delta`），HTTPS 由 Kotlin 异步执行；未配置 Key 或请求失败时自动本地独白回退；
+- **Android 化**：沉浸式全屏、`FLAG_KEEP_SCREEN_ON`、前台服务常驻通知、30 秒无操作自动降亮 + 首次触摸只唤醒、应用内设置页替代 `WebConfigPortal`。
+
+## 与上游的关系 / 移植范围
+
+| 项 | 上游 `126445dc` | 本移植 |
+|---|---|---|
+| 目标硬件 | M5StickS3 / ESP32-S3，240×135 | Sony Xperia 1 V，1644×3840（21:9 竖屏） |
+| 画布逻辑坐标 | `SCREEN_W=240, SCREEN_H=135` | **`SCREEN_W=240, SCREEN_H=561`**（240×561 × 6.85 ≈ 1644×3840，保持 240 宽的尺度，实体尺寸/常量原样沿用） |
+| 显示后端 | M5GFX `M5Canvas` | `app/src/main/cpp/shim/m5gfx_shim.h`：直接写入 1644×3840 RGB565，所有图元按原生像素绘制 |
+| 平台服务 | M5Unified（Display/Imu/Mic/Speaker/Power） | Kotlin（View + Bitmap、SensorManager、AudioRecord、VibratorManager、WindowManager） |
+| 设置 | `ConfigManager` + `WebConfigPortal`（53 KB 网页配网） | **未移植**；用 Android 设置页（API 地址 / Key / 模型名 / 启用开关 + 动作测试按钮）替代 |
+| LLM 传输 | WiFi + HTTPS + FreeRTOS 任务 | 注入式传输：C++ 组装请求 → JNI 回调 Kotlin → 后台线程 HTTPS → JNI 回填 |
+| 存档 | `Preferences` 命名空间 `venom_state` / key `blob` | 同名同布局的 `SavedVenomState` 结构体 → `filesDir/venom_state.bin` |
+| 主循环 | Arduino `loop()` + `delay(2)` | Kotlin `View.onDraw` + `postInvalidateOnAnimation()`，约 100–120 fps 实测 |
+
+### 引擎文件（`third_party/venom/`）
+
+- **原样保留**：`PhysiologySystem`、`RelationshipSystem`、`ExpressionLayer`、`RhythmDetector`、`FluidSymbolSystem`、`VoronoiSurface`、`MetaballSystem`、`EyeSystem`、`TentacleRenderer`、`VenomStudentNet`、`venom_model_weights.h`、`ImpactPhysics`、`CrackSystem`、`DisplayGlitch`、`GlassBreach`、`TendrilBreakthrough`、`BreachBehavior` 等；
+- **为 21:9 竖屏/原生分辨率做了小改**：
+  - `config.h`：`SCREEN_W=240`、`SCREEN_H=561`、`GRID_H=187`；
+  - `Renderer.cpp`：三处直接改写 `getBuffer()` 的半透明 HUD 压暗改为 `M5Canvas::dimRect()`（逻辑坐标 → 原生帧缓冲）；
+  - `DisplayGlitch.cpp`：直接显存指针的水平撕裂 / RGB 分离改为在原生帧缓冲上按缩放行带执行（效果语义不变）；
+  - `SkeletonSystem.cpp`：开局位置从 240×135 的 `(130,118)` 改到竖屏中部 `(0.5W, 0.62H)`；NaN 兜底坐标居中；
+  - `CreatureAI.cpp/.h`：默认中心/注视/着地坐标从 `(120,67~100)` 改为 `SCREEN_W/2, SCREEN_H/2`（含轻点后小模型决策的落点）；其余行为、阈值未动；
+  - `TendrilBreakthrough.cpp`：穿屏透视扭曲的中心从 `(120,67.5)` 改为 `(SCREEN_W/2, SCREEN_H/2)`；
+  - 若干 `.h` 的默认中心值同步改为新屏幕中心（`ImpactPhysics` / `GlassBreach` / `BreachBehavior` / `FluidSymbolSystem`）。
+- **替换**：`LLMClient.h/.cpp` 改为注入式传输（保留上游 126445dc 的母星提示词、字段与本地回退文案）；`main.cpp`、`ConfigManager.*`、`WebConfigPortal.*`、`secrets_example.h` 不编入（由 `app/src/main/cpp/venom_bridge.cpp` 的 Android harness 取代）。
+- **供体**：`app/src/main/cpp/shim/m5gfx_shim.h`（原生分辨率 `M5Canvas`）、`arduino_shim.h`（计时/日志/随机/String）、`canvas_font.h`、`canvas_cjk_font.h`。
+
+### 原生分辨率渲染方案
+
+- 引擎逻辑空间仍是小坐标（240×561），所有行为/阈值无需按像素面积重标定；
+- `M5Canvas::createSprite(240,561)` 在内部申请 **1644×3840 RGB565** 帧缓冲（约 12.6 MB），`scaleX≈6.850`、`scaleY≈6.845`；
+- `fillRect/fillCircle/fillEllipse/fillTriangle/drawLine/drawCircle/drawPixel/drawString` 等全部按缩放后的**设备像素**直接光栅化；文字（5×7 ASCII 与 12×12 中文点阵）同样按原生像素块绘制；
+- `GameView` 把这份帧缓冲 memcpy 到 `Bitmap.Config.RGB_565`，1:1 绘制在 `View` 上（系统窗口实测 1644×3840，全屏无系统栏）。
+
+## 构建
+
+环境要求：
+
+- JDK 17
+- Android SDK：`platforms;android-36`、`build-tools;36.0.0`、`platform-tools`
+- **NDK 28.2.13676358（r28c）**
+- **CMake 3.22.1**（SDK 管理器版本）
+- 不需要 Android Studio；纯 Gradle Wrapper 即可
+
+```bash
+# 示例：按你的 SDK 路径设置
+export ANDROID_HOME=/path/to/android-sdk
+export JAVA_HOME=/path/to/jdk-17
+export GRADLE_USER_HOME=/path/to/gradle-cache
+
+./gradlew assembleDebug
+# 产物：app/build/outputs/apk/debug/app-debug.apk
+
+./gradlew assembleRelease
+# 产物：app/build/outputs/apk/release/app-release.apk
+```
+
+- `gradle/wrapper/gradle-wrapper.properties` 使用 Gradle **8.14.3**；distributionUrl 指向腾讯镜像并带官方 SHA-256 校验（官方源在开发机上只有 ~30 KB/s）；如该镜像不可用，可把 `distributionUrl` 换成 `https://services.gradle.org/distributions/gradle-8.14.3-bin.zip`（校验和相同）。
+- **release 签名**：在仓库根目录放一个（不入库的）`signing.properties`：
+
+```properties
+storeFile=keystore/venom-release.jks
+storePassword=***
+keyAlias=venomsymbiote
+keyPassword=***
+```
+
+  没有该文件时 `assembleRelease` 仍可构建，只是 APK 未签名；请用 `apksigner` 验证后再分发。签名密钥与密码不随源码发布。
+- 可选：直接安装到已连接手机：`adb install -r app/build/outputs/apk/release/app-release.apk`。预编译 APK 见 [`dist/`](dist/) 与 GitHub Releases。
+
+## 使用
+
+首次启动会申请 **麦克风** 与 **通知** 权限。麦克风拒绝也能正常跑（只是没有声音感知）；通知权限用于前台常驻通知，拒绝也不影响画面（Android 13+ 仍会在任务管理器显示 FGS 条目）。
+
+### 手势
+
+| 手势 | 作用 |
+|---|---|
+| 单指轻点 | 互动（`handleSingleTap`） |
+| 单指连点 2 次（380 ms 内） | `handleDoubleTap` |
+| 单指连点 3 次 | `handleMultiTapIrritate` |
+| 单指长按约 0.6 s | 切换 HUD 模式（0→1→2→0）**并修复屏幕**（reset 裂纹/破洞/花屏/触手穿屏/撞击物理），对应上游 BtnB |
+| **双指轻点** | 触发一次撞击测试（jolt + agitation + ImpactPhysics，对应上游 BtnA） |
+| **三指轻点** | 切换背景主题（设计蓝 → 纯黑 → 暗灰 → 霓虹紫） |
+| **四指轻点** | 打开设置/动作测试页 |
+| 通知栏「设置」按钮 | 打开设置/动作测试页 |
+| 摇动 / 甩动 / 倒置 / 敲击机身 | IMU 感知（与上游 main.cpp 的 shake/sling/dizzy/IMU tap 分类一致） |
+
+> 双指/三指/四指轻点仅改变 `pointerCount`，不需要按住；三指以上瞬间抬起即可。
+
+### 设置页
+
+- **母星共鸣（LLM）**：OpenAI 兼容 `chat/completions` 的 URL、API Key、模型名、启用开关。默认 URL 为上游内置的 `https://open.bigmodel.cn/api/paas/v4/chat/completions`，默认模型 `GLM-4.7-Flash`（上游 `AI_MODEL`），可自行改；请求 JSON 的 `model` 字段会被替换为你填的模型名。
+- 状态：当前状态名、是否睡眠、能量、FPS、麦克风 dB、最新独白；
+- 动作测试：切换 HUD / 修复屏幕、撞击测试、切换主题、生成小虫、演示 crawl / swing / roll / sleep；
+- 每次请求节流与上游一致：普通 ≥20 分钟，强制事件 ≥10 分钟；清醒每 30 分钟 / 睡眠每 45 分钟检查一次；首次有传输时约开机 20 秒提前拉一次（方便观察）。
+- API Key 存在应用私有的 `SharedPreferences`（`venom_settings`）里，明文存储、不上传到除你填的 URL 以外的任何地方。应用本身没有统计/遥测。
+
+### adb 调试钩子（可选）
+
+`MainActivity` 支持用于自动化验证的 intent extra（普通使用无需关心）：
+
+```bash
+adb shell am start -n com.highmolee.venomsymbiote/.MainActivity --es demo swing
+adb shell am start -n com.highmolee.venomsymbiote/.MainActivity --ei hud 1
+adb shell am start -n com.highmolee.venomsymbiote/.MainActivity --ez settings true
+adb shell am start -n com.highmolee.venomsymbiote/.MainActivity --ez impact true
+adb shell am start -n com.highmolee.venomsymbiote/.MainActivity --ei theme 1
+```
+
+`demo` 可取：`peek` `bounce` `ball_play` `swing` `roll` `catch_dust` `crawl` `creep` `sleep` `bat_hang` `irritate`。
+
+## 目录结构
+
+```
+app/
+  build.gradle.kts
+  src/main/AndroidManifest.xml
+  src/main/java/com/highmolee/venomsymbiote/
+    MainActivity.kt       # 全屏沉浸、权限、生命周期
+    GameView.kt           # 原生 Bitmap 显示、触摸手势、IMU、震动、自动降亮
+    NativeBridge.kt       # JNI 外部函数
+    LlmWorker.kt          # 后台 HTTPS 母星共鸣
+    AudioReader.kt        # AudioRecord 8kHz（或 48k→抽取）→ 原生 DSP
+    VenomService.kt       # 前台常驻通知服务
+    SettingsActivity.kt   # 设置 + 动作测试（纯代码 UI）
+  src/main/cpp/
+    CMakeLists.txt        # NDK 构建（arm64-v8a，c++_static）
+    venom_bridge.h/.cpp   # Android host harness（对应上游 main.cpp 的 update/draw 顺序）
+    venom_jni.cpp         # JNI：帧缓冲 blit、触摸/音频/LLM 桥
+    shim/                 # M5Canvas 原生渲染 shim、Arduino shim、字库、base64 桩
+third_party/venom/        # 上游 126445dc 的引擎源码（冻结快照 + 上述小改）
+docs/                     # 移植说明、截图
+dist/                     # 预编译已签名 release APK
+```
+
+更详细的移植记录与改动清单见 [`docs/PORTING.md`](docs/PORTING.md)。
+
+## 已知限制
+
+1. **只在这台 Xperia 1 V（1644×3840，Android 17）上实机验证过**。帧缓冲尺寸、逻辑高度 561（= 1644×3840 的 21:9 比例）是按这块屏固定的；其它分辨率/宽高比机型需要改 `m5gfx_shim.h` 的 `VENOM_DEVICE_W/H` 和 `config.h` 的 `SCREEN_H` 并重新适配。
+2. 上游的新系统阈值（裂纹/破洞/花屏/触手）是按 240×135 量纲调的，本移植只做了坐标居中与缩放适配，**没有逐项重新标定**；个别触发频率/视觉尺寸与上游实机可能不同。
+3. 身体/触手边缘仍是上游的格点 metaball 渲染（原生像素光栅化的实心块状）；HUD/中文为 5×7 与 12×12 点阵字体（非矢量/抗锯齿字体）。
+4. 小模型推理、per-frame CPU 光栅化在 8 Gen 2 上约 100–120 fps；低端机/持续高负载发热未测。
+5. 上游的 `WebConfigPortal`（网页配网、Web 控制台、串口命令、截图串口）未移植；对应功能由设置页/Intent extra 取代。
+6. `sendScreenshotSerial()`、串口调试命令、`M5.Speaker`（上游 setup 只设了音量，没有实际播放逻辑）等硬件专属路径不参与编译或为空实现。
+7. 麦克风 8 kHz 采集在测试机上由 AudioRecord 直接支持；若设备不支持会自动回退到 48 kHz 并 6:1 下采样（已有代码路径，但非测试机未验证）。
+8. LLM 只用本地假端点验证过完整往返（请求 JSON、模型名替换、HTTP 响应解析、`notes` 回填），未用真实付费 API Key 实测；模型质量取决于你选的端点。
+9. 中点/阈值仍含少量上游的 240×135 量纲常量（例如符号在头上的偏移 45 px、`hy>65` 判定），在 561 高的世界里这些位置关系会有细微差异，但不会崩溃/越界。
+10. 应用没有联网遥测；但默认背景主题是上游的亮蓝色 `THEME_DESIGN_BLUE`（0x0116）。OLED 常亮建议用三指轻点切到纯黑主题（`THEME_PURE_BLACK`）。30 秒无操作会降亮到 12%，首次触摸仅恢复亮度不触发互动。
+
+## 许可与致谢
+
+- 上游项目 [`nongxl/venom_esp32`](https://github.com/nongxl/venom_esp32) 在 README 中声明 **MIT License**，版权归原作者 nongxl 所有；本仓库 `LICENSE` 保留了上游版权与 MIT 许可文本。
+- 移植部分（Android 壳、JNI、harness、shim 改动、构建脚本）同样以 MIT License 发布。
+- 中文点阵字形表 `canvas_cjk_font.h` 来自此前 ESP32 移植资产，共 3758 字、12×12 1bpp，由 Windows `SimHei` 字体经脚本生成；再分发时请自行确认字体授权，或替换成你拥有分发权的点阵/系统字体渲染。
+- 图标来自此前 ESP32 移植的 `icon.png`（本项目沿用作 Android 启动图标）。
+- 上游 README 的英文/中文说明、设计稿 `design.png` 等版权归原作者所有；本仓库未包含上游 README 与设计稿。
+
+## English summary
+
+An Android port of [nongxl/venom_esp32](https://github.com/nongxl/venom_esp32) at commit `126445dc` (MIT). NDK C++ engine + Kotlin shell + JNI. The engine renders a 240×561 logical world directly into a native 1644×3840 RGB565 framebuffer (no upscaled screenshot), with touch gestures, accelerometer, microphone DSP, vibration, persistence, foreground service, in-app settings and the upstream "Mother Planet" LLM protocol. Tested on a Sony Xperia 1 V (XQ-DQ72, Android 17). Generated with AI assistance; verified on real hardware by the publisher. Code and signed APK are in this repository; see [Releases](../../releases) for the built APK.

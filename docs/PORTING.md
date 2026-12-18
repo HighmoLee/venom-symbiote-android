@@ -1,0 +1,127 @@
+# Android 移植记录（126445dc → Android）
+
+基线：`nongxl/venom_esp32` @ `126445dc1a830a7db8bfd04a756f6188a5697a32`（2026-12-16）。
+本文件记录与上游的差异、设计取舍、验证证据与已知问题，方便后续维护/升级上游。
+
+## 1. 目标设备
+
+- Sony Xperia 1 V，型号 `XQ-DQ72`（`ro.product.device=XQ-DQ72`）
+- Android 17 / API 37（`ro.build.version.release=17`、`ro.build.version.sdk=37`）
+- `wm size`: Physical 1644×3840
+- density 630 dpi；`dumpsys display` 活动模式 1644×3840@120Hz（也支持 1096×2560@60/120）
+- arm64-v8a，8 Gen 2。minSdk 29，target/compileSdk 36（本机装的是 android-36 平台）
+
+> 注意：Android 17 的 window insets API 需在 `setContentView()` 之后才能拿到非空的
+> `window.insetsController`（在 `onCreate` 中太早调用会 NPE）。
+
+## 2. 分辨率方案：逻辑坐标与原生光栅化分离
+
+- 上游 `config.h`: `SCREEN_W=240, SCREEN_H=135, GRID_SCALE=3`。
+- 本移植改为 `SCREEN_W=240, SCREEN_H=561, GRID_H=187`：`240:561 = 1644:3840` 的 21:9 竖屏比例；
+  宽度仍保持 240，所以上游以像素为单位调的半径/速度/引力/阈值基本原样沿用。
+- `M5Canvas::createSprite(240,561)` 内部帧缓冲是 `VENOM_DEVICE_W×VENOM_DEVICE_H = 1644×3840`
+  RGB565（12.6 MB），`sx=1644/240=6.85`, `sy=3840/561=6.8449`。
+- 所有图元直接绘制在设备框：`fillRect` 从逻辑矩形映射到设备像素区间；`fillCircle/fillEllipse`
+  在设备坐标里用扫描线算（非整数半径也平滑）；`drawLine` 是带厚度的 Bresenham
+  （逻辑 1px 线 → 约 3 设备 px，与旧 ESP32 480 版的相对线宽经验一致）；`fillTriangle`
+  做设备坐标的扫描线填充；`drawString` 把 5×7/12×12 点阵的每个点画成 `round(sx*textSize)` 方块。
+- HUD 面板压暗原本直接拿 `getBuffer()` 按 `SCREEN_W` 步进写；现在 `Renderer.cpp` 改用
+  `M5Canvas::dimRect(逻辑矩形)`。`DisplayGlitch.cpp` 的整屏撕裂/隔行闪/RGB 分离改成在设备
+  缓冲上按逻辑行带（每条逻辑行 ≈6.85 条设备行）做，位移/RGB 偏移也乘 sx。
+- `GameView` 把帧缓冲 memcpy 到 `Bitmap.Config.RGB_565`（`AndroidBitmap_lockPixels`，按
+  `info.stride` 逐行拷贝），在 `onDraw` 里用 `drawBitmap` 直接 1:1 画到 1644×3840 的 View 上
+  （`onSizeChanged` 记下 dst；实测窗口 bounds 就是 1644×3840）。不需要 GPU shader 或 SurfaceFlinger
+  缩放，所以最终像素是 C++ 原生光栅化的结果。
+
+### 为什么不做"整屏 1644×3840 的实体世界"
+
+上游所有物理/行为/特效常数都是针对 240×135、短边约 100 的实体尺寸调的。把 `SCREEN_W/H`
+直接设成 1644×3840 会让实体直径只有屏宽的 ~1.5%，所有像素速度/阈值失真几十倍。当前方案
+等价于把原世界的**宽度尺度**完整保留（实体约占屏宽 40%，与上游在 240 宽的屏幕上观感一致），
+只是把"高度方向的地板"从 135 延长到 561。垂直方向的巡游空间多了，所以实体在手机上是纵向
+漫游的。若要更"铺满"，可以改 `SCREEN_H` 并逐项重标阈值（未做）。
+
+## 3. 对上游引擎文件的修改清单（third_party/venom）
+
+| 文件 | 修改 |
+|---|---|
+| `config.h` | `SCREEN_W=240, SCREEN_H=561`，GRID_H=187（原 45）；其余常量不动 |
+| `SkeletonSystem.cpp` | init 起点 `(130,118)` → `(0.5W, 0.62H)`；NaN 兜底坐标 `(120,70)` → 中心 |
+| `CreatureAI.h` | 默认 `enterState/triggerActionState` 的 `hy` 从 100 → `SCREEN_H*0.5`；`target_look_y/crawl_target_y/glass_impact_y` 默认值 → 561 世界中心附近；`target_look_x` 默认 120 已是中心 |
+| `CreatureAI.cpp` | `triggerStartle` 的兜底局部 `hy=100` → 中心；`handleSingleTap` 里小模型决策落点 `(120,67)` → `(W/2,H/2)` |
+| `TendrilBreakthrough.cpp` | 穿屏透视中心 `(120,67.5)` → `(W/2,H/2)`（6 处） |
+| `FluidSymbolSystem.h` | `trigger()` 默认 center `(120,65)` → `(W/2,H/2)` |
+| `ImpactPhysics.h` | `ImpactEvent` contact 默认 `(120,67.5)` → 中心 |
+| `GlassBreach.h` / `BreachBehavior.h` | `GlassHole`/`ScreenAwareness` 的出生中心 → 280.5 |
+| `Renderer.cpp` | 3 处 `getBuffer()` 直写面板压暗 → `canvas->dimRect(...)`；包含 `<mbedtls/base64.h>` 由 shim 提供 |
+| `DisplayGlitch.cpp` | `apply()` 的显存操作设备分辨率化（见下） |
+| `LLMClient.h/.cpp` | 重写为注入式传输（构造函数无、`init/update/requestConsciousnessUpdate/getLatestState/applyTransportReply`）；保留 126445dc 的 struct 字段、母星提示词、响应字段、4 组本地回退文案、20min/10min 节流与 30min/45min 调度语义 |
+| 未编入 | `main.cpp`（由 `app/src/main/cpp/venom_bridge.cpp` 的 harness 替代）、`ConfigManager.*`、`WebConfigPortal.*`、`secrets_example.h` |
+
+### 新增文件
+
+- `app/src/main/cpp/venom_bridge.h/.cpp` — Android harness：
+  - 按上游 `setup()` 初始化全部系统并构造初始实例；
+  - `venom_tick(dt, ax, ay, az)` 实现上游 `loop()` 的 1:1 顺序（IMU 低通/死区/倒置 → shake sling/dizzy → IMU tap 分类 → 音频结果喂入 → rhythm → LLM 调度 → physiology/relationship/expression/symbols → bugs/predator → ai.updateSensors/ai.update → AI 玻璃撞击事件 → ImpactPhysics 状态机/接触事件 → Crack/Glitch/Breach/Tendril/BreachBehavior update → Skeleton update(…, &impact) → Skeleton 撞击事件 → voronoi/metaballs.computeField → tentacles/eye → save → renderer.render → 各新层 draw → display_glitch.apply → debug draw）；
+  - `venom_tap_at` 直接分发为 `handleSingleTap/handleDoubleTap/handleMultiTapIrritate`；
+  - `venom_toggle_hud_and_repair` 对应上游 BtnB 短按（toggleHUD + 5 个系统 reset + impact reset）；
+  - `venom_trigger_impact_test` 对应上游 BtnA（jolt + agitation + ImpactPhysics.trigger to top-center）；
+  - 事件位掩码返回 Kotlin 触发震动；
+  - `SavedVenomState` 二进制落盘/读取（magic 0x56454E32，同上游字段顺序）；
+  - 麦克风块用与上游 `processAudioBands()` 相同的算法（DC 消除、RMS/p2p、自适应底噪、dB 映射、5 频 Goertzel、快攻慢释）在 `venom_push_audio` 中算完，render 线程消费；
+  - LLM reply 线程安全队列；
+  - 调试诊断每 180 帧打一条 logcat（state/head/center/accel/g/fps）。
+- `app/src/main/cpp/venom_jni.cpp` — JNI 表面 + `AndroidBitmap_lockPixels` blit + 静态 Java 回调 `onLlmRequest`。
+- `app/src/main/cpp/shim/` — `m5gfx_shim.h`（重写，见上）、`arduino_shim.h`（chrono 计时、minstd RNG、logcat Serial、简化 String、esp_random）、`Arduino.h`/`M5GFX.h` 转发、`canvas_font.h`/`canvas_cjk_font.h`（旧移植资产，未改）、`mbedtls/base64.h`（最小 base64 编码桩，只为让 `Renderer::sendScreenshotSerial()` 能链接；实际没调用）。
+- Kotlin 壳：`MainActivity`（全屏沉浸、KEEP_SCREEN_ON、权限、`--es demo/--ei hud/--ez settings/...` 调试 extra）、`GameView`（Bitmap 1:1、单指 1/2/3 连击 380ms 分类、600ms 长按 HUD+repair、双指撞击测试、三指换主题、四指设置、SensorManager 加速度计 → g、VibrationEffect 6 种模式、30s 自动降亮 0.12 + 首次触摸只唤醒）、`AudioReader`（AudioRecord 8000Hz 128 samples 直读，失败回退 48000→768 六取二抽取；需要 RECORD_AUDIO）、`LlmWorker`（HttpURLConnection POST，模型名 JSON 替换，读 choices[0].message.content 回填）、`VenomService`（FGS specialUse + 低优先级通知 + 「设置」action）、`SettingsActivity`（程序化 UI）。
+
+### DisplayGlitch 设备化说明
+
+上游 `apply()` 直接对 `getBuffer()` 按 `SCREEN_W` 步进做逐字节撕裂。移植版：`dw=canvas.deviceWidth()`、
+`dh=canvas.deviceHeight()`、`sx/sy=canvas.scaleX/Y()`；外层仍遍历逻辑 `ly=0..560`，
+映射到设备行带 `[floor(ly*sy), floor((ly+1)*sy))`，在同一逻辑行的设备子行里应用相同的随机
+亮暗调制与水平位移（位移像素乘 sx，RGB 分离步长 `max(2, round(2*sx))`），`canvas.fillRect` 的
+像素 corruption 仍走逻辑坐标原实现。
+
+## 4. 与旧 ESP32 移植（v1.0.1，不在本仓库）的关系
+
+本仓库**不**含旧 ESP32 线的源文件或二进制；仅借鉴了两样只读资产：
+- `canvas_font.h` / `canvas_cjk_font.h` 两套点阵字库（原样拷贝）；
+- 启动图标 `icon.png`（缩放成五种 mipmap）。
+没有采用旧 480×480 世界里的尺寸/阈值魔改（半径 ×1.7、爬行/弹簧补丁等），因为本移植保持上游
+240 宽的尺度；没有采用旧桥的 `venom_bridge.cpp`（其为旧基线 API），只借用了它事件位掩码/触控
+分类/音频块喂入/pdf 这些设计思路。新 harness 按 126445dc 的 `main.cpp` 顺序重写。
+
+## 5. 开发/测试环境（记录在案，不进入发布物）
+
+- JDK 17（Corretto 17.0.20.1+1）、Android SDK（platform 36/build-tools 36.0.0/platform-tools 37.0.3）、
+  NDK 28.2.13676358、CMake 3.22.1、Gradle 8.14.3、AGP 8.13.2、Kotlin 2.2.21。
+- 首次 Gradle 依赖 ~6min（镜像 16 MB/s），之后 `--offline` 增量构建 3–20s。
+- 设备通过 USB `adb`；AVB/root 未使用，应用完全普通安装。
+- 本地 LLM 验证：PC 上的 Python `ThreadingHTTPServer` 假 OpenAI 兼容端点（127.0.0.1:8765），
+  `adb reverse tcp:8765 tcp:8765`，把 `venom_settings` 的 `llm_url` 指到该端点；服务端记录到
+  `model=test-model`、`auth=Bearer test-key-123`、user state 摘要；设备返回 `I/venom-llm: hivemind reply: 群星在玻璃外低语，宿主的脉动很温暖。`
+  测试后应清除这个测试 prefs（release 验证前需清理应用数据）。
+
+## 6. 验证记录（真机）
+
+- `adb install -r app-debug.apk` 成功；`MainActivity` 获取焦点，PID 稳定。
+- 引擎日志：`Venom engine ready: logical 240x561, device 1644x3840, scale 6.850x6.845`。
+- `View.onDraw` 帧率计数：多次 10s 窗口实测 ~115–123 fps（120Hz 面板）。
+- 截图（1644×3840）：`docs/screenshots/crawl.png`（爬行：黑色 blob + 眼白/血丝 + 触手 + 小虫）、
+  `docs/screenshots/hud-swing.png`（HUD 模式 1 + 中文「意识心流」面板 + 悬挂状态）、`settings.png`。
+- 状态机日志：观察/爬行/悬挂/窥视等状态按预期切换；`adb shell input tap` 的单点可被 View 捕获。
+- 长按 800ms 的 `input swipe` 触发 `VenomGameView: long-press: HUD toggle + screen repair`，HUD 模式变化、裂纹/破洞系统 reset。
+- 持久化：`run-as ... files/venom_state.bin` 存在 84 字节；重启后日志 `restored state energy=... trust=...`。
+- LLM 假端点往返见 §5。
+- 麦克风：`VenomAudio: microphone started @8000Hz`，状态页读数 ~31.3 dB；权限拒绝时降级为无音频。
+- 前台服务：`startForegroundService` 成功（系统日志 `Background started FGS: Allowed`）。
+
+## 7. 尚未做 / 后续可改进
+
+- 尚未在第二台机型或不同分辨率上测试；目前帧缓冲固定 1644×3840（`VENOM_DEVICE_W/H`）。
+- 上游新特效阈值没有按 561 高重新标定（见 README 已知限制 2/9）。
+- 可在 `Renderer::renderFieldAndVoronoi` 用双线性 `field` 采样来消除格点锯齿/让原生边缘更细（未做）。
+- 可把 12×12 中文点阵换成矢量/系统字体（现字体为旧移植资产，来源为 Windows SimHei；再分发注意授权）。
+- 可增加屏幕亮度档位/主题持久化到 prefs（目前主题运行期有效，重启回设计蓝）。
+- 可把 `venom_push_audio` 的 `g_audio_bands` 也暴露给设置页做可视化（目前只显示 dB）。

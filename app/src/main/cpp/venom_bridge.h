@@ -1,0 +1,67 @@
+/* C interface between the Android shell (JNI) and the ported simulation. */
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Lifecycle */
+void venom_init(void);
+void venom_shutdown(void);
+
+/* Advance the simulation and render one frame into the internal native
+ * framebuffer. dt seconds. accel in g (Android sensor axes, phone upright).
+ * Returns the one-shot event bitmask for this frame. */
+int venom_tick(float dt, float ax, float ay, float az);
+
+/* Current internal framebuffer: RGB565, 1644 x 3840, native RGB565 colors. */
+const uint16_t *venom_frame_buffer(void);
+int venom_frame_width(void);
+int venom_frame_height(void);
+
+/* Input */
+void venom_tap_at(float logical_x, float logical_y, int count);
+void venom_toggle_hud_and_repair(void);
+int venom_hud_mode(void);
+void venom_next_theme(void);
+int venom_theme(void);
+void venom_trigger_impact_test(void);
+void venom_demo(const char *action);
+void venom_spawn_bug(void);
+
+/* Optional platform services */
+void venom_push_audio(const int16_t *samples, int count);
+void venom_set_files_dir(const char *dir);
+void venom_set_llm_transport(int (*transport)(const char *payload));
+void venom_llm_apply_reply(const char *content_json_or_null);
+
+/* Diagnostics / state */
+float venom_energy(void);
+const char *venom_state_name(void);
+int venom_sleeping(void);
+int venom_student_emotion(void);
+int venom_student_desire(void);
+int venom_student_behavior(void);
+const char *venom_llm_notes(void);
+int venom_fps_milli(void);
+int venom_audio_level_milli(void);
+
+/* Haptic event bits (low 6 bits) */
+#define VENOM_EV_TICK        (1 << 0)
+#define VENOM_EV_SLING       (1 << 1)
+#define VENOM_EV_SPLAT       (1 << 2)
+#define VENOM_EV_JOLT_DOUBLE (1 << 3)
+#define VENOM_EV_SWALLOW     (1 << 4)
+#define VENOM_EV_LONG_PULSE  (1 << 5)
+/* Higher informational bits */
+#define VENOM_EV_DIZZY       (1 << 8)
+#define VENOM_EV_NOTE        (1 << 9)
+#define VENOM_EV_APP_IMPACT  (1 << 10)
+#define VENOM_EV_GLASS       (1 << 11)
+
+#ifdef __cplusplus
+}
+#endif

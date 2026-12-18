@@ -1,0 +1,466 @@
+/* M5Canvas work-alike for the Android port.
+ *
+ * The simulation keeps its original small logical coordinate system
+ * (config.h SCREEN_W x SCREEN_H). Every drawing primitive here rasterises
+ * directly into a 1644x3840 RGB565 device framebuffer: geometry is scaled by
+ * the physical panel size so lines, circles, cracks and text are produced at
+ * native resolution instead of being upscaled from a tiny bitmap afterwards.
+ *
+ * Installed panel: 1644 x 3840 (Sony Xperia 1 V native mode).
+ */
+#pragma once
+
+#include <algorithm>
+#include <cmath>
+#include <cstdarg>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+
+#include "arduino_shim.h"
+#include "canvas_font.h"
+#include "canvas_cjk_font.h"
+
+#define TFT_BLACK 0x0000
+#define TFT_NAVY 0x000F
+#define TFT_DARKGREEN 0x03E0
+#define TFT_DARKCYAN 0x03EF
+#define TFT_MAROON 0x7800
+#define TFT_PURPLE 0x780F
+#define TFT_OLIVE 0x7BE0
+#define TFT_LIGHTGREY 0xC618
+#define TFT_DARKGREY 0x7BEF
+#define TFT_BLUE 0x001F
+#define TFT_GREEN 0x07E0
+#define TFT_CYAN 0x07FF
+#define TFT_RED 0xF800
+#define TFT_MAGENTA 0xF81F
+#define TFT_YELLOW 0xFFE0
+#define TFT_WHITE 0xFFFF
+#define TFT_ORANGE 0xFDA0
+
+#ifndef VENOM_DEVICE_W
+#define VENOM_DEVICE_W 1644
+#endif
+#ifndef VENOM_DEVICE_H
+#define VENOM_DEVICE_H 3840
+#endif
+
+static inline uint16_t dev_color(uint16_t c) { return c; }
+
+namespace fonts {
+struct FontStub {
+    int dummy;
+};
+static FontStub efontCN_12;
+static FontStub Font0;
+}  // namespace fonts
+
+class M5Canvas {
+public:
+    M5Canvas() {}
+    ~M5Canvas() { release(); }
+
+    void createSprite(int w, int h)
+    {
+        release();
+        vw_ = w > 0 ? w : 1;
+        vh_ = h > 0 ? h : 1;
+        w_ = VENOM_DEVICE_W;
+        h_ = VENOM_DEVICE_H;
+        sx_ = (float)w_ / (float)vw_;
+        sy_ = (float)h_ / (float)vh_;
+        buf_ = new (std::nothrow) uint16_t[(size_t)w_ * (size_t)h_];
+        if (buf_) {
+            memset(buf_, 0, (size_t)w_ * (size_t)h_ * sizeof(uint16_t));
+        }
+    }
+
+    void setPsram(bool) {}
+    void setRotation(int) {}
+
+    uint16_t *getBuffer() { return buf_; }
+    int width() const { return vw_; }       /* logical width */
+    int height() const { return vh_; }      /* logical height */
+    int deviceWidth() const { return w_; }  /* native framebuffer width */
+    int deviceHeight() const { return h_; } /* native framebuffer height */
+    float scaleX() const { return sx_; }
+    float scaleY() const { return sy_; }
+
+    static uint16_t color565(uint8_t r, uint8_t g, uint8_t b)
+    {
+        return (uint16_t)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+    }
+
+    void pushSprite(int, int) {}
+    void pushSprite(void *, int, int) {}
+
+    void fillScreen(uint16_t c) { fillDevice(0, 0, w_, h_, c); }
+    void fillSprite(uint16_t c) { fillScreen(c); }
+
+    void drawPixel(int x, int y, uint16_t c)
+    {
+        const int dx0 = (int)floorf((float)x * sx_);
+        const int dy0 = (int)floorf((float)y * sy_);
+        int dx1 = (int)floorf((float)(x + 1) * sx_);
+        int dy1 = (int)floorf((float)(y + 1) * sy_);
+        if (dx1 <= dx0) dx1 = dx0 + 1;
+        if (dy1 <= dy0) dy1 = dy0 + 1;
+        fillDevice(dx0, dy0, dx1 - dx0, dy1 - dy0, c);
+    }
+
+    uint16_t readPixel(int x, int y) const
+    {
+        const int dx = (int)(x * sx_);
+        const int dy = (int)(y * sy_);
+        if (dx >= 0 && dx < w_ && dy >= 0 && dy < h_ && buf_) {
+            return buf_[(size_t)dy * w_ + dx];
+        }
+        return 0;
+    }
+
+    void drawFastHLine(int x, int y, int len, uint16_t c)
+    {
+        if (len <= 0) return;
+        fillRect(x, y, len, 1, c);
+    }
+
+    void drawFastVLine(int x, int y, int len, uint16_t c)
+    {
+        if (len <= 0) return;
+        fillRect(x, y, 1, len, c);
+    }
+
+    void drawLine(int x0, int y0, int x1, int y1, uint16_t c)
+    {
+        int ax = (int)lroundf((float)x0 * sx_);
+        int ay = (int)lroundf((float)y0 * sy_);
+        int bx = (int)lroundf((float)x1 * sx_);
+        int by = (int)lroundf((float)y1 * sy_);
+        int th = (int)lroundf(sx_ * 0.5f);
+        if (th < 1) th = 1;
+        thickLine(ax, ay, bx, by, th, c);
+    }
+
+    void fillRect(int x, int y, int w, int h, uint16_t c)
+    {
+        if (w <= 0 || h <= 0) return;
+        int x0 = (int)floorf((float)x * sx_);
+        int y0 = (int)floorf((float)y * sy_);
+        int x1 = (int)floorf((float)(x + w) * sx_);
+        int y1 = (int)floorf((float)(y + h) * sy_);
+        if (x1 <= x0) x1 = x0 + 1;
+        if (y1 <= y0) y1 = y0 + 1;
+        fillDevice(x0, y0, x1 - x0, y1 - y0, c);
+    }
+
+    void drawRect(int x, int y, int w, int h, uint16_t c)
+    {
+        if (w <= 0 || h <= 0) return;
+        int x0 = (int)floorf((float)x * sx_);
+        int y0 = (int)floorf((float)y * sy_);
+        int x1 = (int)ceilf((float)(x + w) * sx_);
+        int y1 = (int)ceilf((float)(y + h) * sy_);
+        int t = lineThickness();
+        fillDevice(x0, y0, x1 - x0, t, c);
+        fillDevice(x0, y1 - t, x1 - x0, t, c);
+        fillDevice(x0, y0, t, y1 - y0, c);
+        fillDevice(x1 - t, y0, t, y1 - y0, c);
+    }
+
+    void fillCircle(int cx, int cy, int r, uint16_t c)
+    {
+        if (r <= 0) return;
+        fillEllipse(cx, cy, r, r, c);
+    }
+
+    void drawCircle(int cx, int cy, int r, uint16_t c)
+    {
+        if (r <= 0) return;
+        const float fx = (float)cx * sx_;
+        const float fy = (float)cy * sy_;
+        const float rx = (float)r * sx_;
+        const float ry = (float)r * sy_;
+        const float t = (float)lineThickness();
+        if (rx <= t || ry <= t) {
+            fillEllipse(cx, cy, r, r, c);
+            return;
+        }
+        const int y0 = (int)floorf(fy - ry);
+        const int y1 = (int)ceilf(fy + ry);
+        for (int y = y0; y <= y1; ++y) {
+            const float dy = ((float)y + 0.5f - fy) / ry;
+            if (dy*dy >= 1.0f) continue;
+            const float outer = rx * sqrtf(1.0f - dy*dy);
+            const float innerRat = (float)r - t / sx_;
+            float inner = 0.0f;
+            if (innerRat > 0.0f) {
+                const float dyr = ((float)y + 0.5f - fy) / ((float)innerRat * sy_);
+                if (dyr*dyr < 1.0f) inner = innerRat * sx_ * sqrtf(1.0f - dyr*dyr);
+            }
+            if (inner < 1.0f) {
+                hlineDev((int)floorf(fx - outer), y, (int)ceilf(fx + outer), c);
+            } else {
+                hlineDev((int)floorf(fx - outer), y, (int)ceilf(fx - inner), c);
+                hlineDev((int)floorf(fx + inner), y, (int)ceilf(fx + outer), c);
+            }
+        }
+    }
+
+    void fillEllipse(int cx, int cy, int rx, int ry, uint16_t c)
+    {
+        if (rx <= 0 || ry <= 0) return;
+        const float fx = (float)cx * sx_;
+        const float fy = (float)cy * sy_;
+        const float frx = (float)rx * sx_;
+        const float fry = (float)ry * sy_;
+        const int y0 = (int)floorf(fy - fry);
+        const int y1 = (int)ceilf(fy + fry);
+        for (int y = y0; y <= y1; ++y) {
+            const float dy = ((float)y + 0.5f - fy) / fry;
+            if (dy*dy >= 1.0f) continue;
+            const float half = frx * sqrtf(1.0f - dy*dy);
+            hlineDev((int)floorf(fx - half), y, (int)ceilf(fx + half), c);
+        }
+    }
+
+    void fillTriangle(int x0, int y0, int x1, int y1, int x2, int y2, uint16_t c)
+    {
+        float ax = (float)x0 * sx_, ay = (float)y0 * sy_;
+        float bx = (float)x1 * sx_, by = (float)y1 * sy_;
+        float cx = (float)x2 * sx_, cy = (float)y2 * sy_;
+        int miny = (int)floorf(std::min(ay, std::min(by, cy)));
+        int maxy = (int)ceilf(std::max(ay, std::max(by, cy)));
+        if (miny < 0) miny = 0;
+        if (maxy > h_) maxy = h_;
+        float xs[3];
+        for (int y = miny; y < maxy; ++y) {
+            const float yc = (float)y + 0.5f;
+            int n = 0;
+            auto edge = [&](float xa, float ya, float xb, float yb) {
+                if ((ya <= yc && yb > yc) || (yb <= yc && ya > yc)) {
+                    xs[n++] = xa + (yc - ya) * (xb - xa) / (yb - ya);
+                }
+            };
+            edge(ax, ay, bx, by);
+            edge(bx, by, cx, cy);
+            edge(cx, cy, ax, ay);
+            if (n < 2) continue;
+            if (xs[0] > xs[1]) std::swap(xs[0], xs[1]);
+            hlineDev((int)floorf(xs[0]), y, (int)ceilf(xs[1]), c);
+        }
+    }
+
+    /* Fast translucent darkening used by the upstream HUD panels (logical rect). */
+    void dimRect(int x, int y, int w, int h)
+    {
+        int x0 = std::max(0, (int)floorf((float)x * sx_));
+        int y0 = std::max(0, (int)floorf((float)y * sy_));
+        int x1 = std::min(w_, (int)ceilf((float)(x + w) * sx_));
+        int y1 = std::min(h_, (int)ceilf((float)(y + h) * sy_));
+        if (!buf_) return;
+        for (int py = y0; py < y1; ++py) {
+            uint16_t *row = buf_ + (size_t)py * w_ + x0;
+            for (int px = 0; px < x1 - x0; ++px) {
+                row[px] = (uint16_t)(((row[px] >> 1) & 0x7BEF) | 0x0821);
+            }
+        }
+    }
+
+    void setTextColor(uint16_t fg, uint16_t = 0) { text_color_ = fg; }
+    void setTextSize(int s) { text_scale_ = s < 1 ? 1 : s; }
+    void setFont(const fonts::FontStub *) {}
+    void setTextWrap(bool) {}
+    void setCursor(int x, int y)
+    {
+        cursor_x_ = x;
+        cursor_y_ = y;
+    }
+    int getCursorX() const { return cursor_x_; }
+    int getCursorY() const { return cursor_y_; }
+    void print(const char *text)
+    {
+        if (text) {
+            drawString(text, cursor_x_, cursor_y_);
+            cursor_x_ = last_end_x_;
+        }
+    }
+    void println(const char *text = "")
+    {
+        print(text);
+        cursor_y_ += 8 * text_scale_;
+    }
+    void printf(const char *fmt, ...)
+    {
+        if (!fmt) return;
+        va_list args;
+        va_start(args, fmt);
+        char tmp[512];
+        vsnprintf(tmp, sizeof(tmp), fmt, args);
+        va_end(args);
+        print(tmp);
+    }
+
+    void drawString(const char *text, int x, int y)
+    {
+        if (!text) return;
+        int pen_x = x;
+        const int block = std::max(1, (int)lroundf(sx_ * (float)text_scale_));
+        const unsigned char *p = (const unsigned char *)text;
+        while (*p) {
+            if (*p < 0x80) {
+                uint8_t rows[7];
+                canvas_font_glyph((char)*p, rows);
+                const int bx = (int)lroundf((float)pen_x * sx_);
+                const int by = (int)lroundf((float)y * sy_);
+                for (int row = 0; row < 7; ++row) {
+                    for (int col = 0; col < 5; ++col) {
+                        if (rows[row] & (1 << (4 - col))) {
+                            fillDevice(bx + col * block, by + row * block, block, block, text_color_);
+                        }
+                    }
+                }
+                pen_x += 6 * text_scale_;
+                ++p;
+                continue;
+            }
+            uint32_t cp = 0;
+            int len = 1;
+            if ((*p & 0xE0) == 0xC0) {
+                cp = *p & 0x1F;
+                len = 2;
+            } else if ((*p & 0xF0) == 0xE0) {
+                cp = *p & 0x0F;
+                len = 3;
+            } else if ((*p & 0xF8) == 0xF0) {
+                cp = *p & 0x07;
+                len = 4;
+            } else {
+                ++p;
+                continue;
+            }
+            for (int k = 1; k < len && p[k]; ++k) {
+                cp = (cp << 6) | (p[k] & 0x3F);
+            }
+            drawCjkGlyph(cp, (int)lroundf((float)pen_x * sx_), (int)lroundf((float)y * sy_), block);
+            pen_x += k_canvas_cjk_cell_px * text_scale_;
+            p += len;
+        }
+        last_end_x_ = pen_x;
+    }
+
+private:
+    int lineThickness() const
+    {
+        int t = (int)lroundf(sx_ * 0.5f);
+        return t < 1 ? 1 : t;
+    }
+
+    void drawCjkGlyph(uint32_t cp, int bx, int by, int block)
+    {
+        const uint8_t *base = (const uint8_t *)k_canvas_cjk_glyphs;
+        const int stride = (int)sizeof(canvas_cjk_glyph_t);
+        int lo = 0;
+        int hi = k_canvas_cjk_glyph_count - 1;
+        int found = -1;
+        while (lo <= hi) {
+            const int mid = (lo + hi) / 2;
+            const uint8_t *entry = base + mid * stride;
+            const uint16_t value = (uint16_t)(entry[0] | (entry[1] << 8));
+            if (value == cp) {
+                found = mid;
+                break;
+            }
+            if (value < cp) {
+                lo = mid + 1;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        if (found < 0) return;
+        const uint8_t *bits = base + found * stride + 2;
+        for (int row = 0; row < 12; ++row) {
+            for (int col = 0; col < 12; ++col) {
+                const int index = row * 12 + col;
+                if ((bits[index >> 3] & (0x80 >> (index & 7))) == 0) continue;
+                fillDevice(bx + col * block, by + row * block, block, block, text_color_);
+            }
+        }
+    }
+
+    void fillDevice(int x, int y, int w, int h, uint16_t c)
+    {
+        if (!buf_ || w <= 0 || h <= 0) return;
+        int x0 = x < 0 ? 0 : x;
+        int y0 = y < 0 ? 0 : y;
+        int x1 = x + w > w_ ? w_ : x + w;
+        int y1 = y + h > h_ ? h_ : y + h;
+        if (x1 <= x0 || y1 <= y0) return;
+        for (int j = y0; j < y1; ++j) {
+            uint16_t *row = buf_ + (size_t)j * w_;
+            if (((x0 | x1) & 1) == 0) {
+                const uint32_t pair = ((uint32_t)c << 16) | c;
+                int i = x0;
+                for (; i + 1 < x1; i += 2) {
+                    memcpy(row + i, &pair, 4);
+                }
+                if (i < x1) row[i] = c;
+            } else {
+                for (int i = x0; i < x1; ++i) row[i] = c;
+            }
+        }
+    }
+
+    void hlineDev(int x0, int y, int x1, uint16_t c)
+    {
+        if (!buf_ || y < 0 || y >= h_) return;
+        if (x0 < 0) x0 = 0;
+        if (x1 > w_) x1 = w_;
+        if (x1 <= x0) return;
+        uint16_t *row = buf_ + (size_t)y * w_;
+        for (int i = x0; i < x1; ++i) row[i] = c;
+    }
+
+    void thickLine(int x0, int y0, int x1, int y1, int th, uint16_t c)
+    {
+        int dx = abs(x1 - x0);
+        int dy = -abs(y1 - y0);
+        const int sx = x0 < x1 ? 1 : -1;
+        const int sy = y0 < y1 ? 1 : -1;
+        int err = dx + dy;
+        const int half = th / 2;
+        while (true) {
+            for (int j = -half; j <= half; ++j) {
+                int a = x0 - half;
+                int b = x0 + (th - half);
+                if (b < 0 || a >= w_ || y0 + j < 0 || y0 + j >= h_) continue;
+                hlineDev(a, y0 + j, b, c);
+            }
+            if (x0 == x1 && y0 == y1) break;
+            const int e2 = 2 * err;
+            if (e2 >= dy) {
+                err += dy;
+                x0 += sx;
+            }
+            if (e2 <= dx) {
+                err += dx;
+                y0 += sy;
+            }
+        }
+    }
+
+    void release()
+    {
+        delete[] buf_;
+        buf_ = nullptr;
+    }
+
+    int w_ = 0, h_ = 0;   /* device framebuffer */
+    int vw_ = 240, vh_ = 560; /* logical world */
+    float sx_ = 1.0f, sy_ = 1.0f;
+    uint16_t text_color_ = 0xFFFF;
+    int text_scale_ = 1;
+    int cursor_x_ = 0, cursor_y_ = 0;
+    int last_end_x_ = 0;
+    uint16_t *buf_ = nullptr;
+};

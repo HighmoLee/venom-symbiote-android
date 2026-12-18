@@ -1,0 +1,321 @@
+package com.highmolee.venomsymbiote
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Rect
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import android.app.Activity
+import android.view.WindowManager
+import android.util.Log
+import android.view.MotionEvent
+import android.view.View
+import kotlin.math.hypot
+
+/**
+ * Full-screen native-resolution canvas. The C++ engine rasterises into a
+ * 1644x3840 RGB565 buffer at logical coordinates scaled to panel pixels; this
+ * view copies that buffer into a Bitmap and blits it 1:1 on the panel.
+ */
+class GameView(context: Context) : View(context), SensorEventListener {
+    companion object {
+        const val FRAME_W = 1644
+        const val FRAME_H = 3840
+        const val LOGICAL_W = 240f
+        const val LOGICAL_H = 561f
+        private const val TAG = "VenomGameView"
+        private const val G = 9.80665f
+    }
+
+    val frameBitmap: Bitmap = Bitmap.createBitmap(FRAME_W, FRAME_H, Bitmap.Config.RGB_565)
+
+    private val paint = Paint().apply {
+        isAntiAlias = false
+        isFilterBitmap = false
+        isDither = false
+    }
+    private val dst = Rect()
+
+    private var lastNs = 0L
+    private var frameCount = 0
+    private var fpsWindowStart = 0L
+    private var sensorStarted = false
+    private val sensorManager by lazy { context.getSystemService(Context.SENSOR_SERVICE) as SensorManager }
+
+    @Volatile var ax = 0f
+    @Volatile var ay = 1f
+    @Volatile var az = 0f
+
+    private val handler = Handler(Looper.getMainLooper())
+    private var downX = 0f
+    private var downY = 0f
+    private var downTime = 0L
+    private var longPressFired = false
+    private var maxPointers = 1
+    private val touchSlop = 24f
+
+    private var tapCount = 0
+    private var lastTapUp = 0L
+    private var lastTapX = 0f
+    private var lastTapY = 0f
+    private var pendingTap = false
+    private var lastInteractionMs = SystemClock.uptimeMillis()
+    private var dimmed = false
+    private var swallowUp = false
+
+    private val vibrator: Vibrator by lazy {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
+            vm.defaultVibrator
+        } else {
+            @Suppress("DEPRECATION")
+            context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+        }
+    }
+
+    private val longPressRunnable = Runnable {
+        if (!longPressFired && isAttachedToWindow) {
+            longPressFired = true
+            tapCount = 0
+            pendingTap = false
+            NativeBridge.nativeToggleHudRepair()
+            Log.i(TAG, "long-press: HUD toggle + screen repair")
+        }
+    }
+
+    private val dispatchTapRunnable = Runnable {
+        if (pendingTap && tapCount > 0) {
+            pendingTap = false
+            val c = tapCount
+            tapCount = 0
+            NativeBridge.nativeTapAt(lastTapX, lastTapY, c)
+        }
+    }
+
+    init {
+        isFocusable = true
+        isClickable = true
+        setBackgroundColor(android.graphics.Color.BLACK)
+    }
+
+    // ---------------------------------------------------------------- lifecycle
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        startSensors()
+        lastNs = 0L
+        fpsWindowStart = 0L
+        frameCount = 0
+        postInvalidateOnAnimation()
+    }
+
+    override fun onDetachedFromWindow() {
+        stopSensors()
+        handler.removeCallbacksAndMessages(null)
+        super.onDetachedFromWindow()
+    }
+
+    fun startSensors() {
+        if (sensorStarted) return
+        val acc = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        if (acc != null) {
+            sensorManager.registerListener(this, acc, SensorManager.SENSOR_DELAY_GAME)
+            sensorStarted = true
+            Log.i(TAG, "accelerometer registered: ${acc.name}")
+        } else {
+            Log.w(TAG, "no accelerometer on device")
+        }
+    }
+
+    fun stopSensors() {
+        if (!sensorStarted) return
+        sensorManager.unregisterListener(this)
+        sensorStarted = false
+    }
+
+    override fun onSensorChanged(event: SensorEvent) {
+        if (event.sensor.type == Sensor.TYPE_ACCELEROMETER) {
+            val v = event.values
+            ax = v[0] / G
+            ay = v[1] / G
+            az = v[2] / G
+        }
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+
+    // ------------------------------------------------------------------- drawing
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        dst.set(0, 0, w, h)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val now = System.nanoTime()
+        var dt = if (lastNs == 0L) 1f / 60f else (now - lastNs) / 1_000_000_000f
+        lastNs = now
+        if (dt > 0.1f) dt = 0.1f
+        if (dt < 0.001f) dt = 0.001f
+
+        val events = NativeBridge.nativeTick(dt, ax, ay, az)
+        NativeBridge.nativeBlitFrame(frameBitmap)
+        if (dst.width() == FRAME_W && dst.height() == FRAME_H) {
+            canvas.drawBitmap(frameBitmap, 0f, 0f, paint)
+        } else {
+            canvas.drawBitmap(frameBitmap, null, dst, paint)
+        }
+        if (events != 0) handleEvents(events)
+
+        // OLED protection: after 30 s without touch, dim the panel; first touch only wakes it.
+        if (!dimmed && SystemClock.uptimeMillis() - lastInteractionMs > 30_000L) {
+            dimmed = true
+            setPanelBrightness(0.12f)
+        }
+
+        frameCount++
+        if (fpsWindowStart == 0L) fpsWindowStart = now
+        val elapsed = (now - fpsWindowStart) / 1e9f
+        if (elapsed >= 10f) {
+            Log.i(TAG, "frames=$frameCount in %.2fs -> %.1f fps".format(elapsed, frameCount / elapsed))
+            frameCount = 0
+            fpsWindowStart = now
+        }
+        postInvalidateOnAnimation()
+    }
+
+    private fun handleEvents(events: Int) {
+        if (events and 1 != 0) vibrateOneShot(12, 110)            // TICK
+        if (events and 2 != 0) vibrateOneShot(18, 140)            // SLING
+        if (events and 4 != 0) vibrateOneShot(28, 190)            // SPLAT
+        if (events and 8 != 0) {                                  // JOLT_DOUBLE
+            vibrateWave(longArrayOf(14, 18, 16), intArrayOf(200, 0, 160))
+        }
+        if (events and 16 != 0) vibrateOneShot(32, 170)           // SWALLOW
+        if (events and 32 != 0) vibrateOneShot(85, 210)           // LONG_PULSE
+    }
+
+    private fun vibrateOneShot(ms: Long, amp: Int) {
+        try {
+            vibrator.vibrate(VibrationEffect.createOneShot(ms, amp.coerceIn(1, 255)))
+        } catch (t: Throwable) {
+            Log.w(TAG, "vibrate failed", t)
+        }
+    }
+
+    private fun setPanelBrightness(value: Float) {
+        val act = context as? Activity ?: return
+        try {
+            val lp = act.window.attributes
+            lp.screenBrightness = value
+            act.window.attributes = lp
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun vibrateWave(timings: LongArray, amps: IntArray) {
+        try {
+            vibrator.vibrate(VibrationEffect.createWaveform(timings, amps, -1))
+        } catch (t: Throwable) {
+            Log.w(TAG, "vibrate failed", t)
+        }
+    }
+
+    // -------------------------------------------------------------------- touch
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                lastInteractionMs = SystemClock.uptimeMillis()
+                if (dimmed) {
+                    dimmed = false
+                    swallowUp = true
+                    setPanelBrightness(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE)
+                    return true
+                }
+                swallowUp = false
+                downX = event.x
+                downY = event.y
+                downTime = event.eventTime
+                longPressFired = false
+                maxPointers = 1
+                handler.removeCallbacks(longPressRunnable)
+                handler.postDelayed(longPressRunnable, 600)
+                return true
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                maxPointers = maxOf(maxPointers, event.pointerCount)
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (!longPressFired && hypot(event.x - downX, event.y - downY) > touchSlop) {
+                    handler.removeCallbacks(longPressRunnable)
+                }
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                handler.removeCallbacks(longPressRunnable)
+                return true
+            }
+            MotionEvent.ACTION_UP -> {
+                handler.removeCallbacks(longPressRunnable)
+                val multi = maxPointers
+                maxPointers = 1
+                if (swallowUp) {
+                    swallowUp = false
+                    return true
+                }
+                if (longPressFired) return true
+                if (multi >= 2) {
+                    // 2 fingers = upstream BtnA impact test; 3 = next theme; 4 = settings.
+                    when {
+                        multi == 2 -> NativeBridge.nativeTriggerImpactTest()
+                        multi == 3 -> NativeBridge.nativeNextTheme()
+                        else -> context.startActivity(
+                            android.content.Intent(context, SettingsActivity::class.java)
+                                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    }
+                    tapCount = 0
+                    pendingTap = false
+                    return true
+                }
+                val nowUp = event.eventTime
+                val lx = event.x * LOGICAL_W / width.coerceAtLeast(1)
+                val ly = event.y * LOGICAL_H / height.coerceAtLeast(1)
+                if (pendingTap && nowUp - lastTapUp <= 380) {
+                    tapCount++
+                    lastTapUp = nowUp
+                    lastTapX = lx
+                    lastTapY = ly
+                } else {
+                    tapCount = 1
+                    lastTapUp = nowUp
+                    lastTapX = lx
+                    lastTapY = ly
+                    pendingTap = true
+                }
+                handler.removeCallbacks(dispatchTapRunnable)
+                if (tapCount >= 3) {
+                    val c = tapCount
+                    tapCount = 0
+                    pendingTap = false
+                    NativeBridge.nativeTapAt(lastTapX, lastTapY, c)
+                } else {
+                    pendingTap = true
+                    handler.postDelayed(dispatchTapRunnable, 380)
+                }
+                return true
+            }
+        }
+        return super.onTouchEvent(event)
+    }
+}
