@@ -31,6 +31,8 @@ int venom_frame_height(void);
  * cells opaque. bbox: skeleton-body device-pixel box for the small touch window.
  * hit_test: true when the device pixel belongs to that silhouette/outline. */
 int venom_export_argb(uint32_t *out, int strideWords);
+int venom_export_argb_half(uint32_t *out, int strideWords);
+int venom_export_argb_third(uint32_t *out, int strideWords);
 int venom_touch_bbox(int *left, int *top, int *right, int *bottom);
 int venom_hit_test(int deviceX, int deviceY);
 

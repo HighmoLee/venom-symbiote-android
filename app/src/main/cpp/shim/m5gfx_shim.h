@@ -248,6 +248,56 @@ public:
         }
     }
 
+    /* Downsampled silhouette export for the desktop overlay.
+     * The trace mask is 2x logical resolution, so each trace cell covers
+     * >=3 device pixels: sampling step=2 (or=3) at the centre of each block
+     * still covers every mask cell, while writing far fewer pixels. The
+     * Android view scales the small bitmap back up. This drops the per-tick
+     * export from ~13 ms to a few ms so the desktop loop can run near 60 fps
+     * instead of the jittery 30 fps. */
+    void exportSilhouetteArgbScaled(uint32_t *dst, int strideWords, int step) const
+    {
+        if (!buf_ || !dst || !trace_mask_ || !trace_outline_ || w_ <= 0 || h_ <= 0 || step < 1) return;
+        const int outW = w_ / step;
+        const int outH = h_ / step;
+        const int half = step / 2;
+        for (int oy = 0; oy < outH; ++oy) {
+            const int sy = oy * step + half;
+            const int ty = (int)(((long long)sy * th_) / h_);
+            const uint8_t *mr = trace_mask_ + (size_t)ty * (size_t)tw_;
+            const uint8_t *orow = trace_outline_ + (size_t)ty * (size_t)tw_;
+            const uint8_t *bugrow = trace_bug_mask_ ? trace_bug_mask_ + (size_t)ty * (size_t)tw_ : nullptr;
+            const uint16_t *srow = buf_ + (size_t)sy * (size_t)w_;
+            uint32_t *drow = dst + (size_t)oy * (size_t)strideWords;
+            for (int ox = 0; ox < outW; ++ox) {
+                const int sx = ox * step + half;
+                const int tx = (int)(((long long)sx * tw_) / w_);
+                if (mr[tx] || orow[tx] || (bugrow && bugrow[tx])) {
+                    const uint16_t p = srow[sx];
+                    const uint32_t r5 = (uint32_t)((p >> 11) & 0x1F);
+                    const uint32_t g6 = (uint32_t)((p >> 5) & 0x3F);
+                    const uint32_t b5 = (uint32_t)(p & 0x1F);
+                    const uint32_t r8 = (r5 << 3) | (r5 >> 2);
+                    const uint32_t g8 = (g6 << 2) | (g6 >> 4);
+                    const uint32_t b8 = (b5 << 3) | (b5 >> 2);
+                    drow[ox] = 0xFF000000u | (b8 << 16) | (g8 << 8) | r8;
+                } else {
+                    drow[ox] = 0u;
+                }
+            }
+        }
+    }
+
+    void exportSilhouetteArgbHalf(uint32_t *dst, int strideWords) const
+    {
+        exportSilhouetteArgbScaled(dst, strideWords, 2);
+    }
+
+    void exportSilhouetteArgbThird(uint32_t *dst, int strideWords) const
+    {
+        exportSilhouetteArgbScaled(dst, strideWords, 3);
+    }
+
     static uint16_t color565(uint8_t r, uint8_t g, uint8_t b)
     {
         return (uint16_t)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));

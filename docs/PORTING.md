@@ -306,3 +306,22 @@
   - 进入桌宠后 0.45s 立即发送 `MainActivity` intent：日志 `desktop pet mode entered` → `desktop pet
     mode exited`，焦点回 MainActivity，`dbg ... fps=112.2` 恢复，overlay mentions=0（无死窗口）。
   - 触摸回归：3840×1644 横屏下日志确认 `hit raw=(2103,248) -> frame=(2103,248)`、`frame=3840x1644`、`screen=3840x1644`（缩放恒等，与 v1.3.0 已实机 `hit=true` 的路径一致）；移动/多指取消逻辑通过编译检查，未单独逐分支手测。
+
+### v1.3.2（桌宠抽搐：30fps 节拍 + ARGB 导出重负载）
+
+- **先排除“漏更新”**：逐段对照上游 `main.cpp` 的 loop（约 825–988 行）与 Android `venom_bridge.cpp::venom_tick`（约 563–758 行），
+  physiology/relationship/expression/symbols/rhythm/bugs/predator/AI/impact/cracks/glitch/breach/tendril/breach_behavior/skeleton/
+  voronoi/metaball/tentacles/eye/renderer 全部顺序一致，没有缺系统级 update；`VenomService` 的 demo 钩子只是额外入口。
+- **实测差异**（`adb logcat` + 临时 tick stats）：游戏内 GameView ~100–125fps；桌宠 Runner 只有 ~30fps。
+  30fps 每帧 `dtAvg≈34ms`（偶发 47–93ms），`spentAvg≈21ms` = `nativeTick 7.5ms + ARGB 导出 13.3ms + touch 0.7ms`。
+  低频率 + 每帧重导出阻塞主线程导致骨架 micro-springs 抖动/抽搐（不是漏掉 source update）。
+- **修复：ARGB 导出降采样**：
+  - `M5Canvas::exportSilhouetteArgbScaled(dst, strideWords, step)`：每 `step` 设备像素在块中心采样一次；trace mask 是 2×逻辑分辨率，
+    每格覆盖 ≥3 设备像素，所以 `step=3` 的中心采样仍保证每个 trace 格至少覆盖一次（不会漏掉细描边/小虫的点）。
+    新增 `exportSilhouetteArgbThird`，JNI `nativeBlitFrameArgb` 现在识别 1/1、1/2、1/3 三种尺寸；`DesktopPetMode` 用
+    `Bitmap.createBitmap(fw/3, fh/3, ARGB_8888)`，`DesktopDrawView` 按 view 尺寸放大 3×（最近邻）。
+  - 实测（XQ-DQ72，横屏 3840×1644）：`blit` 13.3→3.4ms，`spentAvg` 21→11.5ms，tick 调度 `13ms - spent`；
+    `dtAvg=16.7ms (min12.2 max26.9)`，`venom` dbg `fps=58–61`。
+- 修复方向重置的假敲击：`g_reset_motion_filters` 里原先 `prev_raw_* = 0`，首 tick 的 `jerk=~1g` 会被敲击检测器误判为一次单击；
+  现在用当前 `raw_ax/raw_ay/raw_az` 作为 prev。
+- 调试用的 tick stats 日志在确认后已移除；`venom` 每 180 帧的 dbg 行仍保留。

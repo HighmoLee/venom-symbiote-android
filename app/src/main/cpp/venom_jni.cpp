@@ -130,16 +130,22 @@ Java_com_highmolee_venomsymbiote_NativeBridge_nativeBlitFrameArgb(JNIEnv *env, j
         JERR("bitmap is not ARGB_8888 (format=%d)", (int)info.format);
         return JNI_FALSE;
     }
-    if ((int)info.width != venom_frame_width() || (int)info.height != venom_frame_height()) {
+    const int fw = venom_frame_width();
+    const int fh = venom_frame_height();
+    const bool half = ((int)info.width == fw / 2 && (int)info.height == fh / 2);
+    const bool third = ((int)info.width == fw / 3 && (int)info.height == fh / 3);
+    if (!half && !third && ((int)info.width != fw || (int)info.height != fh)) {
         JERR("argb bitmap size mismatch: %ux%u vs %dx%d", info.width, info.height,
-             venom_frame_width(), venom_frame_height());
+             fw, fh);
         return JNI_FALSE;
     }
     void *pixels = nullptr;
     if (AndroidBitmap_lockPixels(env, bitmap, &pixels) != ANDROID_BITMAP_RESULT_SUCCESS) {
         return JNI_FALSE;
     }
-    const int ok = pixels ? venom_export_argb((uint32_t *)pixels, (int)(info.stride / 4)) : 0;
+    const int ok = pixels ? (third ? venom_export_argb_third((uint32_t *)pixels, (int)(info.stride / 4))
+                                  : (half ? venom_export_argb_half((uint32_t *)pixels, (int)(info.stride / 4))
+                                          : venom_export_argb((uint32_t *)pixels, (int)(info.stride / 4)))) : 0;
     AndroidBitmap_unlockPixels(env, bitmap);
     return ok ? JNI_TRUE : JNI_FALSE;
 }

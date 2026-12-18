@@ -455,7 +455,11 @@ int venom_tick(float dt_in, float ax, float ay, float az)
         last_sling_time_ms = 0;
         last_tap_pulse_ms = 0;
         tap_counter = 0;
-        prev_raw_ax = prev_raw_ay = prev_raw_az = 0.0f;
+        // Seed with the current orientation's sample: zeroing them made the
+        // first tick see a fake ~1g jerk and fire a phantom single-tap.
+        prev_raw_ax = raw_ax;
+        prev_raw_ay = raw_ay;
+        prev_raw_az = raw_az;
     }
 
     const float acc_mag = std::sqrt(raw_ax * raw_ax + raw_ay * raw_ay + raw_az * raw_az);
@@ -902,6 +906,20 @@ int venom_export_argb(uint32_t *out, int strideWords)
 {
     if (!s_inited || !out) return 0;
     s_canvas.exportSilhouetteArgb(out, strideWords);
+    return 1;
+}
+
+int venom_export_argb_half(uint32_t *out, int strideWords)
+{
+    if (!s_inited || !out) return 0;
+    s_canvas.exportSilhouetteArgbHalf(out, strideWords);
+    return 1;
+}
+
+int venom_export_argb_third(uint32_t *out, int strideWords)
+{
+    if (!s_inited || !out) return 0;
+    s_canvas.exportSilhouetteArgbThird(out, strideWords);
     return 1;
 }
 

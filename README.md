@@ -154,6 +154,7 @@ keyPassword=***
 - 透明输出：`nativeBlitFrameArgb` 逐设备像素把 RGB565 + trace mask/outline 转 ARGB8888，mask 外 alpha=0；背景/壁纸/其他应用都真实透出。PEEK 只露眼或触须时，bbox 也按实际可见剪影给出。
 - 会显示在桌面上的：毒液本体/触手/眼睛/白描边、捕食特效、**所有小虫（甲虫 crawler 与飞虫 flyer 都在 `PreyBugSystem::draw` 里，已单独纳入 bug mask）**。玻璃裂纹/破洞/穿屏触手/游戏 HUD/意识心流只在游戏主画面里渲染，不进桌面浮层（桌面模式不破坏其他应用画面）。
 - v1.3.1 修复：ARGB 导出红蓝通道反了（眼睛血丝此前显示成蓝色，现为红/粉色）；小虫此前落在 trace 外而完全透明，现在可见；触摸窗按屏幕/帧缓冲比例换算并支持取消（移动/多指/长按不算点击）；无剪影时触摸窗设为 `FLAG_NOT_TOUCHABLE`；方向重置更彻底。
+- v1.3.2 修复桌宠抖动：对照上游主循环确认所有系统 update 都在；根因是桌宠循环只有 ~30fps，每帧约 21ms（其中 ARGB 导出 13.3ms）。现在 ARGB 导出改为 1/3 分辨率（1280×548 / 548×1280）后在 View 里放大 3×，导出降到 ~3.4ms；桌宠循环目标提到 ~60fps（实机 `venom` fps 58–61，dt 平均 16.7ms，tick 7.3ms + blit 3.4ms + touch 0.8ms）。另修复方向重置时 `prev_raw` 归零导致的假敲击（现在用当前样本初始化）。
 - 退出：点通知或重新打开 App（`onResume` 检测 `DesktopPetMode.active` 后退出并 `GameView.resumeTicking()`）；通知文案变为「毒液共生体 · 桌宠形态 / 正在桌面漫游 · 点按返回应用」。
 - 已知系统限制：Android 会把 application-overlay 的 alpha 限制在 **0.8**（本人已实测 `lp.alpha=1.0` 也被系统压到 0.8），所以桌宠是 80% 不透明；银行/DRM 等应用可能隐藏 overlay 或过滤触摸；锁屏/状态栏/输入法仍在上面；常驻 30fps 会比游戏内更耗电。
 - 仍需授权 `SYSTEM_ALERT_WINDOW`：正常入口自动跳设置；开发调试可 `adb shell appops set com.highmolee.venomsymbiote SYSTEM_ALERT_WINDOW allow`。
