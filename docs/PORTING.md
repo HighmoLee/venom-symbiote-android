@@ -407,7 +407,10 @@
   - `ic_launcher.xml`：`<monochrome android:drawable="@drawable/ic_launcher_monochrome" />`；
   - `AndroidManifest.xml` 的 `<application>` 增加 `android:roundIcon="@mipmap/ic_launcher"`，兼容用 roundIcon 的启动器。
   - 同步更新了 `android-prep/icons/make_pixel_adaptive.py`（生成 monochrome 图层并替换 XML 引用），以后重新生成不会退回旧图。
-- **验证**：OPPO Find N2 重装 v1.5.2 后在 ColorOS 主题图标模式下，图标显示为深灰圆角方形 + 正常毒液剪影（标签「毒液共生体」），不再是色块；`aapt2 dump badging` versionCode=15 / versionName=1.5.2。X1V 已断开，未重测，但普通自适应图标 foreground/background 未改动，只替换了 monochrome 层和 roundIcon。
+- **验证**：OPPO Find N2 重装 v1.5.2 后在 ColorOS 主题图标模式下，图标显示为深灰圆角方形 + 正常毒液剪影（标签「毒液共生体」），不再是色块；`aapt2 dump badging` versionCode=15 / versionName=1.5.2。
+- **X1V 重测（v1.5.2）**：Xperia 1 V 重新接入后重装 v1.5.2：`initial viewport 1644x3840 rotation=0` → `logical 258x603, device 1644x3840, scale 6.372x6.368`（普通自适应图标正常）；
+  `user_rotation=1` → `viewport 3840x1644 -> landscape: logical 603x258, device 3840x1644, exportStep=3` 正常；当次 `venom dbg fps≈64`（本机当时处于约 60Hz 档）；按 Home 自动 `desktop pet mode entered`，焦点回到 Lawnchair，overlay 在；再打开 App 后 `desktop pet mode exited`。
+  测试后 `accelerometer_rotation=1 / user_rotation=0` 已恢复。
 - 版本 v1.5.2 / versionCode 15。
 
 #### v1.5.2 真机验证补充：RedMagic 12 Pro+（NX819J，Android 17，1216×2688）
