@@ -75,8 +75,8 @@ class ConsoleOverlay(
     private val screenW = resources.displayMetrics.widthPixels
     private val screenH = resources.displayMetrics.heightPixels
     private val isLandscape = screenW > screenH
-    private val panelW = if (isLandscape) minOf(screenW, dp(600f)) else (screenW * 0.94f).toInt()
-    private val panelH = if (isLandscape) (screenH * 0.94f).toInt() else (screenH * 0.74f).toInt()
+    private val panelW = if (isLandscape) minOf(screenW, dp(550f)) else (screenW * 0.90f).toInt()
+    private val panelH = if (isLandscape) (screenH * 0.90f).toInt() else (screenH * 0.70f).toInt()
 
     private val handler = Handler(Looper.getMainLooper())
     private var refreshPosted = false
@@ -236,7 +236,9 @@ class ConsoleOverlay(
         panel = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             isClickable = true
-            background = roundBg(Color.argb(232, 5, 10, 7), Color.argb(118, 141, 255, 42), 1.5f, 15f)
+            // More see-through than before: panel 69% opaque + sections ~9%
+            // => ~72% total, so the symbiote behind remains visible.
+            background = roundBg(Color.argb(176, 5, 10, 7), Color.argb(118, 141, 255, 42), 1.5f, 15f)
             elevation = dp(18).toFloat()
             clipChildren = true
             setPadding(0, 0, 0, dp(4))
@@ -486,7 +488,7 @@ class ConsoleOverlay(
         val sec = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(10), dp(8), dp(10), dp(10))
-            background = roundBg(Color.argb(120, 0, 0, 0), Color.argb(68, 141, 255, 42), 1f, 12f)
+            background = roundBg(Color.argb(22, 0, 0, 0), Color.argb(68, 141, 255, 42), 1f, 12f)
         }
         val h = TextView(activity).apply {
             text = title

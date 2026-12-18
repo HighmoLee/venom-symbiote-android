@@ -216,7 +216,8 @@
   这样世界 +y 始终是当前显示的"下"，`FluidSymbolSystem` 的气泡、`PreyBugSystem`、`SkeletonSystem`
   的物理与 `VenomStudentNet` 的倒置判定都跟随横屏方向。
 - `ConsoleOverlay` 在旋转时由 `MainActivity` 重建（保留展开/收起状态）：横屏面板 600dp 宽、
-  94% 屏高、居中；竖屏维持 94%×74%。`GameView.onOpenConsole` 重新绑定。
+  94% 屏高、居中；竖屏维持 94%×74%（v1.5.1 起改为横屏 550dp 宽、90% 屏高；竖屏 90%×70%）。
+  `GameView.onOpenConsole` 重新绑定。
 - 实机验证（XQ-DQ72，强制 `user_rotation` 1/0/3）：`onConfigurationChanged` 日志出现
   `orientation change: landscape=true/false` 与 `orientation -> landscape: logical 561x240,
   device 3840x1644` / `orientation -> portrait: logical 240x561, device 1644x3840`；
@@ -386,3 +387,13 @@
 - 真机验证（XQ-DQ72 / Android 17）：点调试台面板外左侧 → 面板收起只剩右侧调试台标签（截图确认）；按 Home → `desktop pet mode entered`/Launcher焦点/overlay在；
   返回 App 后按系统 Back → 自动进入桌宠（overlay在/Launcher焦点）；通知栏展开「静音」区可见「毒液共生体 · 桌宠形态」+「返回应用」「关闭桌宠」两个按钮，
   点「关闭桌宠」→ `desktop pet mode exited`、overlay mentions=0、聚焦仍为 NotificationShade（没有切回 App），通知恢复正常文案。
+
+### v1.5.1（调试台更通透 + 尺寸缩小）
+
+- `ConsoleOverlay` 面板背景 alpha 232→**176**（约 69% 不透明），section 背景 alpha 120→**22**
+  （约 9%）；叠加后约 72% 不透明，比原 ~95% 通透很多，面板后方的毒液轮廓/白色描边能透出来，文字仍可读。
+- 面板尺寸缩小：
+  - 横屏：宽 `min(screenW, 550dp)`（原 600dp）、高 90% 屏高（原 94%）；
+  - 竖屏：90% 屏宽 × 70% 屏高（原 94% × 74%）。
+  - 面板依然可拖标题栏、内容可滚动、右侧边缘标签和外部点击收起不变。
+- 版本 v1.5.1 / versionCode 14；X1V 真机截图确认透出墙纸/毒液且面板更小。
