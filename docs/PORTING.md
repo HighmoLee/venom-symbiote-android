@@ -3,24 +3,36 @@
 基线：`nongxl/venom_esp32` @ `126445dc1a830a7db8bfd04a756f6188a5697a32`（2026-12-16）。
 本文件记录与上游的差异、设计取舍、验证证据与已知问题，方便后续维护/升级上游。
 
-## 1. 目标设备
+> **当前发布：v1.5.2 / versionCode 15**。功能与安装说明见 [README](../README.md)；
+> 本文 §8 末尾是 v1.5.2 的真机验证记录（X1V、RedMagic 12 Pro+、OPPO Find N2 主题图标）。
 
-- Sony Xperia 1 V，型号 `XQ-DQ72`（`ro.product.device=XQ-DQ72`）
-- Android 17 / API 37（`ro.build.version.release=17`、`ro.build.version.sdk=37`）
-- `wm size`: Physical 1644×3840
-- density 630 dpi；`dumpsys display` 活动模式 1644×3840@120Hz（也支持 1096×2560@60/120）
-- arm64-v8a，8 Gen 2。minSdk 29，target/compileSdk 36（本机装的是 android-36 平台）
+## 1. 目标设备与验证范围（v1.5.2）
+
+| 设备 | 系统 / 规格 | 当前验证内容 |
+|---|---|---|
+| Sony Xperia 1 V `XQ-DQ72` | Android 17 / API 37；`wm size` 1644×3840；density 630；arm64-v8a（8 Gen 2）；120Hz | v1.0–v1.5.2：原生分辨率渲染、通用视口竖/横屏、触摸/IMU/麦克风/震动/存档、悬浮调试台、自动旋转、自动桌宠、通知动作 |
+| RedMagic 12 Pro+ `NX819J` | Android 17 / API 37；`wm size` 1216×2688；density 520；120Hz | v1.5.2：竖屏 `logical 258×570, device 1216×2688`、横屏 `logical 570×258, device 2688×1216, exportStep=2`、游戏内约 120fps、普通彩色图标、Home 自动桌宠 |
+| OPPO Find N2 `PGU110` | Android 16 / 36；物理 1920×1792；density 450；折叠屏 | v1.5.2：ColorOS 主题/单色图标风格下的 `monochrome` 自适应图标（修复后显示正常毒液剪影）；未做长时间性能/桌宠测试 |
+
+- minSdk 29，target/compileSdk 36（本机装的是 android-36 平台）。
+- **阅读提示**：§2–§6 保留了 v1.0.x 初次移植时的详细记录；其中的固定 `240×561`、`1644×3840`、`SettingsActivity` 等已经被 v1.1.0–v1.5.2 取代。当前实现以 §8 的 v1.4.0（通用视口）、v1.5.0（外点收起/自动桌宠/通知）和 v1.5.2（图标）条目为准。
 
 > 注意：Android 17 的 window insets API 需在 `setContentView()` 之后才能拿到非空的
 > `window.insetsController`（在 `onCreate` 中太早调用会 NPE）。
 
 ## 2. 分辨率方案：逻辑坐标与原生光栅化分离
 
+**当前实现（v1.4.0+）**：`VENOM_LOGICAL_SHORT_SIDE=258`，长边 = `round(258 × 设备长边/短边)` 并向上对齐到 GRID 的 3 倍数；
+`GRID_W=(SCREEN_W+2)/3`、`GRID_H=(SCREEN_H+2)/3` 动态计算（Metaball 场用 `std::vector` 按新 GRID 分配）。`SCREEN_W/H` 在
+`venom_set_viewport(width,height)` 中按真实屏幕像素尺寸更新；`m5gfx_shim.h` 的 `g_venom_device_w/h` 为设备实际分辨率
+（像素数 > 6,500,000 时等比封顶，由 View 缩放）。ARGB 桌宠导出取 `exportStep = clamp(frame/trace cell ratio, 1..3)`：
+X1V=3、RedMagic 12 Pro+ 1216×2688=2、低分辨率=1。启动/旋转/尺寸变化都会重建世界并恢复状态；原文以下数值是初版固定方案（240×561）的历史记录：
+
 - 上游 `config.h`: `SCREEN_W=240, SCREEN_H=135, GRID_SCALE=3`。
-- 本移植改为 `SCREEN_W=240, SCREEN_H=561, GRID_H=187`：`240:561 = 1644:3840` 的 21:9 竖屏比例；
-  宽度仍保持 240，所以上游以像素为单位调的半径/速度/引力/阈值基本原样沿用。
-- `M5Canvas::createSprite(240,561)` 内部帧缓冲是 `VENOM_DEVICE_W×VENOM_DEVICE_H = 1644×3840`
-  RGB565（12.6 MB），`sx=1644/240=6.85`, `sy=3840/561=6.8449`。
+- 初版（v1.0–v1.3）曾用 `SCREEN_W=240, SCREEN_H=561, GRID_H=187`：`240:561 = 1644:3840` 的 21:9 竖屏比例；
+  宽度仍保持 240，所以上游以像素为单位调的半径/速度/引力/阈值基本原样沿用。当前固定 258 短边（约 7.5% 缩小）见 §8 v1.4.0。
+- 初版 `M5Canvas::createSprite(240,561)` 内部帧缓冲是 `VENOM_DEVICE_W×VENOM_DEVICE_H = 1644×3840`
+  RGB565（12.6 MB），`sx=1644/240=6.85`, `sy=3840/561=6.8449`；当前数值为 X1V `sx=6.368, sy=6.372`（258×603），其他设备按比例。
 - 所有图元直接绘制在设备框：`fillRect` 从逻辑矩形映射到设备像素区间；`fillCircle/fillEllipse`
   在设备坐标里用扫描线算（非整数半径也平滑）；`drawLine` 是带厚度的 Bresenham
   （逻辑 1px 线 → 约 3 设备 px，与旧 ESP32 480 版的相对线宽经验一致）；`fillTriangle`
@@ -28,10 +40,10 @@
 - HUD 面板压暗原本直接拿 `getBuffer()` 按 `SCREEN_W` 步进写；现在 `Renderer.cpp` 改用
   `M5Canvas::dimRect(逻辑矩形)`。`DisplayGlitch.cpp` 的整屏撕裂/隔行闪/RGB 分离改成在设备
   缓冲上按逻辑行带（每条逻辑行 ≈6.85 条设备行）做，位移/RGB 偏移也乘 sx。
-- `GameView` 把帧缓冲 memcpy 到 `Bitmap.Config.RGB_565`（`AndroidBitmap_lockPixels`，按
-  `info.stride` 逐行拷贝），在 `onDraw` 里用 `drawBitmap` 直接 1:1 画到 1644×3840 的 View 上
-  （`onSizeChanged` 记下 dst；实测窗口 bounds 就是 1644×3840）。不需要 GPU shader 或 SurfaceFlinger
-  缩放，所以最终像素是 C++ 原生光栅化的结果。
+- `GameView` 把帧缓冲 memcpy 到按 `nativeFrameWidth/Height` 动态重建的 `Bitmap.Config.RGB_565`（`AndroidBitmap_lockPixels`，按
+  `info.stride` 逐行拷贝）；`onDraw` 按 View 当前尺寸 1:1 或等比绘制（初版 X1V 是 1644×3840 的 1:1；现在如 RedMagic
+  1216×2688 原生 1:1，X1V 也按实际帧缓冲尺寸重建；超过 6.5M 像素时用缩放 dst）。不需要 GPU shader 或 SurfaceFlinger
+  缩放，最终像素是 C++ 原生光栅化的结果。
 
 ### 为什么不做"整屏 1644×3840 的实体世界"
 
@@ -45,7 +57,7 @@
 
 | 文件 | 修改 |
 |---|---|
-| `config.h` | `SCREEN_W=240, SCREEN_H=561`，GRID_H=187（原 45）；其余常量不动 |
+| `config.h` | 初版 `SCREEN_W=240, SCREEN_H=561`、GRID_H=187；v1.4.0 起改为 `VENOM_LOGICAL_SHORT_SIDE=258`、`SCREEN_W/SCREEN_H` 默认 258×603 并运行时动态更新，GRID_W/H 由 `(SCREEN_W+2)/3` 等计算；其余上游常量不动 |
 | `SkeletonSystem.cpp` | init 起点 `(130,118)` → `(0.5W, 0.62H)`；NaN 兜底坐标 `(120,70)` → 中心 |
 | `CreatureAI.h` | 默认 `enterState/triggerActionState` 的 `hy` 从 100 → `SCREEN_H*0.5`；`target_look_y/crawl_target_y/glass_impact_y` 默认值 → 561 世界中心附近；`target_look_x` 默认 120 已是中心 |
 | `CreatureAI.cpp` | `triggerStartle` 的兜底局部 `hy=100` → 中心；`handleSingleTap` 里小模型决策落点 `(120,67)` → `(W/2,H/2)` |
@@ -59,6 +71,9 @@
 | 未编入 | `main.cpp`（由 `app/src/main/cpp/venom_bridge.cpp` 的 harness 替代）、`ConfigManager.*`、`WebConfigPortal.*`、`secrets_example.h` |
 
 ### 新增文件
+
+> 下表/清单保留初版记录；之后新增的 `ConsoleOverlay.kt`（v1.1.0 起替代 `SettingsActivity`）、`DesktopPetMode.kt`（v1.3.0）、
+> 以及与通用视口/桌宠相关的 JNI、`ic_launcher_monochrome` 资源见 README「目录结构」与 §8 各版本条目。
 
 - `app/src/main/cpp/venom_bridge.h/.cpp` — Android harness：
   - 按上游 `setup()` 初始化全部系统并构造初始实例；
@@ -103,7 +118,7 @@
   `model=test-model`、`auth=Bearer test-key-123`、user state 摘要；设备返回 `I/venom-llm: hivemind reply: 群星在玻璃外低语，宿主的脉动很温暖。`
   测试后应清除这个测试 prefs（release 验证前需清理应用数据）。
 
-## 6. 验证记录（真机）
+## 6. 验证记录（真机，初版 v1.0.x；v1.5.2 最新验证见 §8）
 
 - `adb install -r app-debug.apk` 成功；`MainActivity` 获取焦点，PID 稳定。
 - 引擎日志：`Venom engine ready: logical 240x561, device 1644x3840, scale 6.850x6.845`。
@@ -119,12 +134,15 @@
 
 ## 7. 尚未做 / 后续可改进
 
-- 尚未在第二台机型或不同分辨率上测试；目前帧缓冲固定 1644×3840（`VENOM_DEVICE_W/H`）。
-- 上游新特效阈值没有按 561 高重新标定（见 README 已知限制 2/9）。
+- 已完成通用视口（v1.4.0）、自动旋转、桌宠、悬浮调试台与 OPPO 主题图标修复；当前完整真机验证为 X1V 与 RedMagic 12 Pro+，
+  OPPO Find N2 仅验证 ColorOS 主题图标兼容。其他厂商的 overlay/后台服务/传感器限制仍可能不同；物理屏超过约 6.5M 像素时走等比封顶后缩放。
+- 上游新特效阈值没有按 258 短边/21:9 等比例的长边重新标定（见 README 已知限制 2/9）；个别触发频率/视觉尺寸与上游实机可能不同。
 - 可在 `Renderer::renderFieldAndVoronoi` 用双线性 `field` 采样来消除格点锯齿/让原生边缘更细（未做）。
 - 可把 12×12 中文点阵换成矢量/系统字体（现字体为旧移植资产，来源为 Windows SimHei；再分发注意授权）。
-- 可增加屏幕亮度档位/主题持久化到 prefs（目前主题运行期有效，重启回设计蓝）。
 - 可把 `venom_push_audio` 的 `g_audio_bands` 也暴露给设置页做可视化（目前只显示 dB）。
+- 可选交互增强（未做，等需求决定）：调试台透明度/尺寸做成可调设置；离开自动桌宠开关（当前默认开启）；最近任务划掉 App 的行为；
+  通知增加「彻底退出」动作。当前主题已保存到 `venom_settings`，重启保留。
+- 上游 `WebConfigPortal`、串口命令、`sendScreenshotSerial`、`M5.Speaker` 等硬件专属路径未移植/为空实现（见 README 已知限制 5/6）。
 
 ## 8. 更新日志
 
