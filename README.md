@@ -38,6 +38,7 @@
 - **母星共鸣 LLM**：沿用上游 126445dc 的"母星"提示词与解析语义（`notes` + `expression_urge` / `resentment_delta` / `trust_delta`），HTTPS 由 Kotlin 异步执行；未配置 Key 或请求失败时自动本地独白回退，网络/DNS 失败后 30 秒自动重试，悬浮调试台的 `LLM` 状态会显示最近一次请求状态；
 - **Android 化**：沉浸式全屏、`FLAG_KEEP_SCREEN_ON`、前台服务常驻通知、30 秒无操作自动降亮 + 首次触摸只唤醒、应用内 **CRT 绿半透明悬浮调试台** 替代 `WebConfigPortal`（可拖动、可贴边收起）。
 - **横竖屏自动适配**：跟随系统自动旋转。竖向世界 240×561 → 1644×3840；横向世界 561×240 → 3840×1644（不是把竖屏画面拉伸/旋转）。传感器按屏幕旋转角重映射，世界坐标里的重力、符号气泡、身体行为都以当前屏幕的"下"为准；悬浮调试台会随方向重排。
+- **桌宠形态（Plan A）**：全屏真透明 `TYPE_APPLICATION_OVERLAY` 显示层 + 跟随身体剪影的透明触摸小窗。开启后退回桌面，毒液继续在桌面/其他应用上方漫游；**只有点击本体（真实剪影命中）才互动**，支持单击/双击/三击；桌面和其他位置触摸照常穿透。需要 `SYSTEM_ALERT_WINDOW` 特殊权限（首次会跳设置页）；点通知「返回应用」回到游戏。
 
 ## 与上游的关系 / 移植范围
 
@@ -145,6 +146,16 @@ keyPassword=***
 - **DEBUG / 调试**：切换 HUD·修复屏幕、换主题、吐爱心 / 问号 / 音符 / 晕圈符号、撞击测试、问模型一次（强制立刻发起 LLM 请求并绕过节流）、麦克风开关、**主题快捷切换（设计蓝 / 纯黑 / 暗灰 / 霓虹紫，会保存到 prefs）**。
 - 所有设置都在 `venom_settings` 中，API Key 明文存在应用私有 SharedPreferences，不上传到除你填的 URL 以外的任何地方；应用没有统计/遥测。
 
+### 桌宠形态（Plan A）
+
+- 入口：悬浮调试台「DEBUG / 调试」→「桌宠形态 →」。第一次会跳到系统「显示在其他应用上层」页，允许后自动退回桌面；已授权则直接开启。也可以 `adb shell am start ... --ez desktop true`（测试）。
+- 开启后 `VenomService` 继续前台保活，`DesktopPetMode` 接管引擎 tick（~30fps，按耗时调度）、加速度计和两个 overlay 窗口：全屏绘制层完全不可触摸（`FLAG_NOT_TOUCHABLE`），只有显示；小触摸窗随当前可见剪影的 bbox 移动。
+- 互动只在本体：`nativeHitTest(rawX, rawY)` 用 2× 逻辑剪影掩码判定，点击眼睛/身体/触手/白描边才算；空白角落不互动（但会被小窗吞掉不会落到底层）。单击/双击/三击走原来的 380ms 连击计时 → `nativeTapAt`。不做长按、多指等游戏内手势。
+- 透明输出：`nativeBlitFrameArgb` 逐设备像素把 RGB565 + trace mask/outline 转 ARGB8888，mask 外 alpha=0；背景/壁纸/其他应用都真实透出。PEEK 只露眼或触须时，bbox 也按实际可见剪影给出。
+- 退出：点通知或重新打开 App（`onResume` 检测 `DesktopPetMode.active` 后退出并 `GameView.resumeTicking()`）；通知文案变为「毒液共生体 · 桌宠形态 / 正在桌面漫游 · 点按返回应用」。
+- 已知系统限制：Android 会把 application-overlay 的 alpha 限制在 **0.8**（本人已实测 `lp.alpha=1.0` 也被系统压到 0.8），所以桌宠是 80% 不透明；银行/DRM 等应用可能隐藏 overlay 或过滤触摸；锁屏/状态栏/输入法仍在上面；常驻 30fps 会比游戏内更耗电。
+- 仍需授权 `SYSTEM_ALERT_WINDOW`：正常入口自动跳设置；开发调试可 `adb shell appops set com.highmolee.venomsymbiote SYSTEM_ALERT_WINDOW allow`。
+
 ### adb 调试钩子（可选）
 
 `MainActivity` 支持用于自动化验证的 intent extra（普通使用无需关心）：
@@ -156,6 +167,8 @@ adb shell am start -n com.highmolee.venomsymbiote/.MainActivity --ez settings tr
 adb shell am start -n com.highmolee.venomsymbiote/.MainActivity --ez console true
 adb shell am start -n com.highmolee.venomsymbiote/.MainActivity --ez impact true
 adb shell am start -n com.highmolee.venomsymbiote/.MainActivity --ei theme 1
+adb shell am start -n com.highmolee.venomsymbiote/.MainActivity --ez desktop true
+adb shell am start -n com.highmolee.venomsymbiote/.MainActivity --ez demo crawl --ez desktop true
 ```
 
 `demo` 可取：`peek` `bounce` `ball_play` `swing` `roll` `catch_dust` `crawl` `creep` `sleep` `bat_hang` `irritate`。

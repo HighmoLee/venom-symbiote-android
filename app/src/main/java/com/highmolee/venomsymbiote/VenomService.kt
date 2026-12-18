@@ -14,10 +14,12 @@ class VenomService : Service() {
     companion object {
         const val CHANNEL_ID = "venom_alive"
         const val NOTIFICATION_ID = 0x56454E
+        @Volatile var instance: VenomService? = null
     }
 
     override fun onCreate() {
         super.onCreate()
+        instance = this
         val nm = getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val ch = NotificationChannel(CHANNEL_ID, "共生体运行状态", NotificationManager.IMPORTANCE_LOW)
@@ -26,6 +28,15 @@ class VenomService : Service() {
             nm.createNotificationChannel(ch)
         }
         startForeground(NOTIFICATION_ID, buildNotification())
+    }
+
+    /** Rebuild the ongoing notification, e.g. after toggling desktop-pet mode. */
+    fun refreshNotification() {
+        try {
+            val nm = getSystemService(NotificationManager::class.java)
+            nm.notify(NOTIFICATION_ID, buildNotification())
+        } catch (_: Throwable) {
+        }
     }
 
     private fun buildNotification(): Notification {
@@ -43,20 +54,41 @@ class VenomService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
             Notification.Builder(this, CHANNEL_ID) else @Suppress("DEPRECATION") Notification.Builder(this)
-        return builder
+        val b = builder
             .setSmallIcon(R.drawable.ic_stat_venom)
-            .setContentTitle("毒液共生体")
-            .setContentText("共生体正在运行")
             .setContentIntent(pi)
-            .addAction(Notification.Action.Builder(
-                android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_stat_venom),
-                "调试台", settingsPi).build())
             .setOngoing(true)
             .setCategory(Notification.CATEGORY_SERVICE)
-            .build()
+        if (DesktopPetMode.active) {
+            b.setContentTitle("毒液共生体 · 桌宠形态")
+            b.setContentText("正在桌面漫游 · 点按返回应用")
+            b.addAction(Notification.Action.Builder(
+                android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_stat_venom),
+                "返回应用", pi).build())
+        } else {
+            b.setContentTitle("毒液共生体")
+            b.setContentText("共生体正在运行")
+            b.addAction(Notification.Action.Builder(
+                android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_stat_venom),
+                "调试台", settingsPi).build())
+        }
+        return b.build()
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Optional automation hook: adb shell am startservice ... --es demo crawl
+        val demo = intent?.getStringExtra("demo")
+        if (!demo.isNullOrEmpty()) {
+            try { NativeBridge.nativeDemo(demo) } catch (_: Throwable) {}
+        }
+        return START_STICKY
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onDestroy() {
+        if (instance === this) instance = null
+        if (DesktopPetMode.active) DesktopPetMode.exit(applicationContext)
+        super.onDestroy()
+    }
 }

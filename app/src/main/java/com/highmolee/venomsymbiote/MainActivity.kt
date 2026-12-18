@@ -5,19 +5,24 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
+import android.provider.Settings
 import android.util.Log
 import android.view.Surface
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.Toast
 
 class MainActivity : Activity() {
     companion object {
         private const val TAG = "VenomMain"
         private const val REQ_PERMS = 100
+        private const val REQ_OVERLAY = 101
     }
 
     private lateinit var gameView: GameView
@@ -25,6 +30,7 @@ class MainActivity : Activity() {
     private lateinit var root: FrameLayout
     private var lastLandscape = false
     private var lastRotation = Surface.ROTATION_0
+    private var desktopExitArmedAt = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -84,6 +90,10 @@ class MainActivity : Activity() {
         val rotation = currentDisplayRotation()
         val landscape = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
         if (landscape == lastLandscape && rotation == lastRotation) return
+        applyOrientationChange(landscape, rotation)
+    }
+
+    private fun applyOrientationChange(landscape: Boolean, rotation: Int) {
         Log.i(TAG, "orientation change: landscape=$landscape rotation=$rotation")
         NativeBridge.nativeSetOrientation(landscape)
         lastLandscape = landscape
@@ -98,6 +108,61 @@ class MainActivity : Activity() {
         gameView.onOpenConsole = { console.toggle() }
         if (wasOpen) console.show()
         enterImmersive()
+    }
+
+    private fun syncOrientationFromDisplay() {
+        val rotation = currentDisplayRotation()
+        val landscape = isLandscapeRotation(rotation) ||
+            resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        if (landscape != lastLandscape || rotation != lastRotation) {
+            applyOrientationChange(landscape, rotation)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (DesktopPetMode.active && SystemClock.uptimeMillis() >= desktopExitArmedAt) {
+            DesktopPetMode.exit(applicationContext)
+        }
+        if (this::gameView.isInitialized) gameView.resumeTicking()
+        if (this::console.isInitialized) syncOrientationFromDisplay()
+    }
+
+    /** Called by the floating console's "桌宠形态" button. */
+    fun requestDesktopPetMode() {
+        if (DesktopPetMode.active) return
+        if (!Settings.canDrawOverlays(this)) {
+            try {
+                startActivityForResult(
+                    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:$packageName")), REQ_OVERLAY)
+            } catch (t: Throwable) {
+                Toast.makeText(this, "无法打开悬浮窗权限设置", Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
+        enterDesktopPetMode()
+    }
+
+    private fun enterDesktopPetMode() {
+        if (this::console.isInitialized && console.isExpanded()) console.collapse()
+        val ok = DesktopPetMode.enter(applicationContext)
+        if (ok) {
+            desktopExitArmedAt = SystemClock.uptimeMillis() + 1500
+            Toast.makeText(this, "桌宠形态已开启 · 点通知可返回应用", Toast.LENGTH_SHORT).show()
+            moveTaskToBack(true)
+        } else {
+            Toast.makeText(this, "桌宠形态启动失败（需要悬浮窗权限）", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_OVERLAY) {
+            if (Settings.canDrawOverlays(this)) enterDesktopPetMode()
+            else Toast.makeText(this, "未授予「显示在其他应用上层」权限", Toast.LENGTH_SHORT).show()
+        }
     }
 
     /** External automation hooks (adb am start --es demo crawl etc.). Harmless in normal use. */
@@ -129,12 +194,16 @@ class MainActivity : Activity() {
                 console.show()
             }, 350)
         }
+        if (intent.getBooleanExtra("desktop", false)) {
+            window.decorView.postDelayed({ requestDesktopPetMode() }, 450)
+        }
         intent.removeExtra("demo")
         intent.removeExtra("impact")
         intent.removeExtra("hud")
         intent.removeExtra("theme")
         intent.removeExtra("settings")
         intent.removeExtra("console")
+        intent.removeExtra("desktop")
     }
 
     private fun enterImmersive() {
@@ -230,6 +299,13 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         if (this::console.isInitialized) console.dispose()
+        if (DesktopPetMode.active) {
+            // The overlay is now the engine host; the foreground service keeps
+            // the process and engine alive until the user returns to the app.
+            AudioReader.stop()
+            super.onDestroy()
+            return
+        }
         AudioReader.stop()
         try {
             NativeBridge.nativeShutdown()

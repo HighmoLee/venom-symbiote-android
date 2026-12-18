@@ -227,3 +227,29 @@
   `CreatureAI::updatePeek()` 的 `STATE_PEEK` 按设计把锚点设在屏幕边外
   （`anchor_x=-26-peek_submerge_offset` 等，offset 0..−14），身体缩回只露眼，状态时长 9–13s 后
   由 `decideNextState` 转入别的状态。因此属正常行为，未改动。
+
+### v1.3.0（桌宠形态 Plan A：全屏透明悬浮层 + 跟随触摸窗）
+
+- **新增 `DesktopPetMode`（object + Runner + 两个 overlay View）**：
+  - `VenomDesktopDraw`：`TYPE_APPLICATION_OVERLAY` 全屏窗口，`FLAG_NOT_TOUCHABLE|FLAG_NOT_FOCUSABLE|FLAG_NOT_TOUCH_MODAL|FLAG_LAYOUT_IN_SCREEN|FLAG_LAYOUT_NO_LIMITS`，PixelFormat.TRANSLUCENT。显示层永不接收触摸 —— 窗口外触摸直接落回桌面/其他应用。
+  - `VenomDesktopTouch`：同为 APPLICATION_OVERLAY，`FLAG_NOT_FOCUSABLE|FLAG_NOT_TOUCH_MODAL`，大小/位置每 tick 由可见剪影 bbox 更新，只在这里接收触摸。`ACTION_DOWN` 用 native hit-test 检查真实剪影；不在本体上的点击只被吞掉、不触发互动（不做 long-press / 多指）。命中后复用 380ms 单击/双击/三击计时 → `nativeTapAt`。
+  - 渲染驱动从 `GameView.onDraw` 切到 `DesktopPetMode.Runner` 的 Handler：目标 ~30fps（按本次耗时调整 postDelayed），`NativeBridge.nativeTick` + `nativeBlitFrameArgb`。进入桌宠模式时 `DesktopPetMode.active=true`，GameView.onDraw 立即暂停 tick；`MainActivity.onResume()` 退出桌宠并 `GameView.resumeTicking()` 恢复，避免双 tick。
+  - `DesktopPetMode.enter()` 检查 `Settings.canDrawOverlays()`；MainActivity 首次没有权限时跳 `ACTION_MANAGE_OVERLAY_PERMISSION`，`onActivityResult` 授权后进入，再 `moveTaskToBack(true)` 露出桌面。控制台 DEBUG 新增「桌宠形态 →」按钮；也可 `--ez desktop true`。
+  - 通知更新：`VenomService.instance.refreshNotification()`；桌宠形态时标题「毒液共生体 · 桌宠形态」，文案「正在桌面漫游 · 点按返回应用」，action「返回应用」。点通知打开 MainActivity → `onResume` 退出桌宠并回游戏。Service.onDestroy 会清理 overlay。
+  - `MainActivity.onDestroy` 在 `DesktopPetMode.active` 时**不**关原生引擎/不 stopService（只停 AudioReader 并清 console），因此 Activity 被销毁后前台 Service + overlay 仍持续跑；再次打开 App 重建时会复用仍在运行的 native 状态。Activity 回到前台（onResume）时退出桌宠；旋转或后台方向变化时 `syncOrientationFromDisplay` 重新同步游戏和 console。
+  - 桌宠模式里 `DesktopPetMode` 自带 SensorManager 加速度计监听（同一套 ROTATION_* 映射到当前屏幕方向），也每 tick 检查 `resources.displayMetrics` 的宽高变化：旋转时调用 `nativeSetOrientation`、重建 ARGB Bitmap、更新 overlay 窗口尺寸；引擎的存档/恢复逻辑沿用 v1.2.0。
+- **Native 透明导出 / 命中测试**（`venom_bridge` + JNI + NativeBridge）：
+  - `M5Canvas::exportSilhouetteArgb(uint32_t*, strideWords)`：逐设备像素 RGB565→ARGB8888，alpha=0xFF 仅当该像素落在 `trace_mask_`（身体/触手/predator/eye）或 `trace_outline_`（白描边）内，其余 alpha=0。桌面浮层背景真透明（不是色键，pure black 主题也不会把身体抠掉）。
+  - `M5Canvas::hitSilhouette(dx,dy)`、`silhouetteBBox(...)`：按 trace 2×逻辑掩码做真实命中测试与可见剪影 bbox（连 PEEK 只露眼睛/触角时也包含，故缩回只露眼也能点）。`venom_touch_bbox` 早期用 SkeletonNode 半径的方案已替换。
+  - JNI：`nativeBlitFrameArgb(Bitmap)`（ARGB_8888 lockPixels → export）、`nativeTouchBBox(IntArray)`、`nativeHitTest(x,y)`。
+- **权限/生命周期**：manifest 加 `SYSTEM_ALERT_WINDOW`（特殊权限，不弹普通弹窗；测试用 `adb shell appops set ... SYSTEM_ALERT_WINDOW allow` 授予，本机保留 allow）。`VenomService.onStartCommand` 的 `--es demo crawl` 自动化钩子因 service 未导出而 shell 不可用（保留无副作用代码）。
+- **已知取舍/系统限制**：
+  - Android 会把 `TYPE_APPLICATION_OVERLAY` 的窗口 alpha 限制为 0.8（即使 `lp.alpha=1.0`，dumpsys 仍显示 alpha=0.8）。所以桌宠本体是 80% 不透明，白描边/眼睛仍清晰；这是系统安全限制，不是 bug。
+  - 触摸窗是**包围盒**：本体轮廓/触手长条外的四角透明区域收不到，点在那里不会互动、但会吞掉该点的底层点击；窗口外触摸完全穿透（实测误点桌面图标能打开 Settings）。像素级只让本体命中需隐藏 touchableRegion API 或大量小窗，Plan A 暂不做。
+  - 部分银行/DRM 应用会隐藏 overlay 或过滤触摸；锁屏界面/系统状态栏/输入法仍在浮层上方，属系统限制。
+  - 桌宠模式实测：全屏 ARGB 导出在 ~30fps 调度下 `venom` dbg fps≈29–30，常驻时手机耗电会比游戏内高。
+- **真机验证摘要**（v1.3.0 构建期间逐轮测试）：
+  - 进入后焦点回到 Lawnchair 桌面，Wallpaper 完整可见；毒液呈透明剪影（黑体+白描边+眼睛）显示在壁纸上；横屏/竖屏自动转时 overlay 重排、引擎切世界。
+  - 用 mask-bbox 在 1644×3840 竖屏下找到 touch window（PEEK 时最长约 398×2106），`adb input tap` 和人工点按均触发 `VenomDesktop: touch down ... hit=true` / `tap x1/x2/x3 at (...)` 日志；期间还看到 `VenomLlm: LLM HTTP 200` 与 `hivemind reply`，说明交互能一路走到 LLM 更新。
+  - `adb shell am start .../.MainActivity` 返回游戏：`VenomDesktop: desktop pet mode exited`，两个 overlay 从 dumpsys 消失，焦点回 MainActivity，游戏继续渲染。`SYSTEM_ALERT_WINDOW` appop 保持 allow。
+  - 长 PEEK 是 student-net 常返回 hide 所致，本次未改；测试看到 PEEK 可连续 1 分钟以上再回 OBSERVE。

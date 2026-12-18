@@ -876,6 +876,33 @@ const uint16_t *venom_frame_buffer(void)
 int venom_frame_width(void) { return s_canvas.deviceWidth(); }
 int venom_frame_height(void) { return s_canvas.deviceHeight(); }
 
+/* Desktop-pet: export only the traced bright body/outline as opaque ARGB. */
+int venom_export_argb(uint32_t *out, int strideWords)
+{
+    if (!s_inited || !out) return 0;
+    s_canvas.exportSilhouetteArgb(out, strideWords);
+    return 1;
+}
+
+/* Desktop-pet: tight device-pixel box around the skeleton body for the tiny
+ * touchable overlay window. Returns 0 when the body is completely off-screen. */
+int venom_touch_bbox(int *left, int *top, int *right, int *bottom)
+{
+    if (!left || !top || !right || !bottom) return 0;
+    *left = *top = *right = *bottom = 0;
+    if (!s_inited) return 0;
+    int l = 0, t = 0, r = 0, b = 0;
+    if (!s_canvas.silhouetteBBox(&l, &t, &r, &b)) return 0;
+    *left = l; *top = t; *right = r; *bottom = b;
+    return 1;
+}
+
+int venom_hit_test(int deviceX, int deviceY)
+{
+    if (!s_inited) return 0;
+    return s_canvas.hitSilhouette(deviceX, deviceY) ? 1 : 0;
+}
+
 void venom_set_files_dir(const char *dir)
 {
     if (!dir) {

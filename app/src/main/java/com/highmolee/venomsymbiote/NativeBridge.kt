@@ -14,6 +14,9 @@ object NativeBridge {
     external fun nativeFrameHeight(): Int
     external fun nativeTick(dt: Float, ax: Float, ay: Float, az: Float): Int
     external fun nativeBlitFrame(bitmap: Bitmap): Boolean
+    external fun nativeBlitFrameArgb(bitmap: Bitmap): Boolean
+    external fun nativeTouchBBox(out: IntArray): Boolean
+    external fun nativeHitTest(x: Int, y: Int): Boolean
     external fun nativeTapAt(x: Float, y: Float, count: Int)
     external fun nativeToggleHudRepair()
     external fun nativeHudMode(): Int

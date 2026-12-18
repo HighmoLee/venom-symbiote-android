@@ -26,6 +26,14 @@ const uint16_t *venom_frame_buffer(void);
 int venom_frame_width(void);
 int venom_frame_height(void);
 
+/* Desktop-pet transparency + hit-testing.
+ * export: ARGB8888 pixels of the current framebuffer, only silhouette/outline
+ * cells opaque. bbox: skeleton-body device-pixel box for the small touch window.
+ * hit_test: true when the device pixel belongs to that silhouette/outline. */
+int venom_export_argb(uint32_t *out, int strideWords);
+int venom_touch_bbox(int *left, int *top, int *right, int *bottom);
+int venom_hit_test(int deviceX, int deviceY);
+
 /* Input */
 void venom_tap_at(float logical_x, float logical_y, int count);
 void venom_toggle_hud_and_repair(void);

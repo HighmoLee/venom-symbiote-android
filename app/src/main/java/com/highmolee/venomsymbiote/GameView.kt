@@ -204,6 +204,10 @@ class GameView(context: Context) : View(context), SensorEventListener {
     }
 
     override fun onDraw(canvas: Canvas) {
+        // While desktop-pet mode is active, DesktopPetMode's overlay owns the
+        // native tick loop. The Activity is normally in the background there;
+        // when the user returns, onResume() exits desktop mode and kicks us.
+        if (DesktopPetMode.active) return
         val now = System.nanoTime()
         var dt = if (lastNs == 0L) 1f / 60f else (now - lastNs) / 1_000_000_000f
         lastNs = now
@@ -233,6 +237,15 @@ class GameView(context: Context) : View(context), SensorEventListener {
             frameCount = 0
             fpsWindowStart = now
         }
+        postInvalidateOnAnimation()
+    }
+
+    /** Restart the redraw loop after returning from desktop-pet mode/paused state. */
+    fun resumeTicking() {
+        if (!isAttachedToWindow) return
+        lastNs = 0L
+        fpsWindowStart = 0L
+        frameCount = 0
         postInvalidateOnAnimation()
     }
 

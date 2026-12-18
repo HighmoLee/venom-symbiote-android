@@ -433,6 +433,7 @@ class ConsoleOverlay(
                 "吐晕圈" to { NativeBridge.nativeEmitSymbol("dizzy") },
                 "撞击测试" to { NativeBridge.nativeTriggerImpactTest(); toast("已触发撞击物理") },
                 "问模型一次" to { NativeBridge.nativeLlmRequestNow(); toast("已请求母星共鸣") },
+                "桌宠形态 →" to { (activity as? MainActivity)?.requestDesktopPetMode() },
             ), cols = 3, neon = false)
             micButton = makeButton("麦克风：…", neon = false, textSp = 11.5f) { toggleMic() }
             sec.addView(micButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {

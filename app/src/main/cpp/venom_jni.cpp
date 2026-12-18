@@ -121,6 +121,46 @@ Java_com_highmolee_venomsymbiote_NativeBridge_nativeBlitFrame(JNIEnv *env, jobje
     return (src && pixels) ? JNI_TRUE : JNI_FALSE;
 }
 
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_highmolee_venomsymbiote_NativeBridge_nativeBlitFrameArgb(JNIEnv *env, jobject, jobject bitmap)
+{
+    AndroidBitmapInfo info;
+    if (AndroidBitmap_getInfo(env, bitmap, &info) != ANDROID_BITMAP_RESULT_SUCCESS) return JNI_FALSE;
+    if (info.format != ANDROID_BITMAP_FORMAT_RGBA_8888) {
+        JERR("bitmap is not ARGB_8888 (format=%d)", (int)info.format);
+        return JNI_FALSE;
+    }
+    if ((int)info.width != venom_frame_width() || (int)info.height != venom_frame_height()) {
+        JERR("argb bitmap size mismatch: %ux%u vs %dx%d", info.width, info.height,
+             venom_frame_width(), venom_frame_height());
+        return JNI_FALSE;
+    }
+    void *pixels = nullptr;
+    if (AndroidBitmap_lockPixels(env, bitmap, &pixels) != ANDROID_BITMAP_RESULT_SUCCESS) {
+        return JNI_FALSE;
+    }
+    const int ok = pixels ? venom_export_argb((uint32_t *)pixels, (int)(info.stride / 4)) : 0;
+    AndroidBitmap_unlockPixels(env, bitmap);
+    return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_highmolee_venomsymbiote_NativeBridge_nativeTouchBBox(JNIEnv *env, jobject, jintArray out)
+{
+    if (!out || env->GetArrayLength(out) < 4) return JNI_FALSE;
+    int l = 0, t = 0, r = 0, b = 0;
+    const int ok = venom_touch_bbox(&l, &t, &r, &b);
+    const jint v[4] = {l, t, r, b};
+    env->SetIntArrayRegion(out, 0, 4, v);
+    return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_highmolee_venomsymbiote_NativeBridge_nativeHitTest(JNIEnv *, jobject, jint x, jint y)
+{
+    return venom_hit_test((int)x, (int)y) ? JNI_TRUE : JNI_FALSE;
+}
+
 extern "C" JNIEXPORT void JNICALL
 Java_com_highmolee_venomsymbiote_NativeBridge_nativeTapAt(JNIEnv *, jobject, jfloat x, jfloat y,
                                                            jint count)

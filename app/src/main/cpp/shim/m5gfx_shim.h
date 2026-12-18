@@ -153,6 +153,80 @@ public:
     float scaleX() const { return sx_; }
     float scaleY() const { return sy_; }
 
+    /* ---- desktop-pet helpers: alpha silhouette export + touch hit-test ---- */
+    bool hitSilhouette(int dx, int dy) const
+    {
+        if (!trace_mask_ || !trace_outline_ || dx < 0 || dy < 0 || dx >= w_ || dy >= h_) return false;
+        const int tx = (int)(((long long)dx * tw_) / w_);
+        const int ty = (int)(((long long)dy * th_) / h_);
+        if (tx < 0 || ty < 0 || tx >= tw_ || ty >= th_) return false;
+        const size_t i = (size_t)ty * (size_t)tw_ + (size_t)tx;
+        return trace_mask_[i] != 0 || trace_outline_[i] != 0;
+    }
+
+    /* Bounding box of all currently visible silhouette/outline cells (device px).
+     * Includes the eye or a sliver of body while peeking, when skeleton node
+     * centres may already be outside the screen. */
+    bool silhouetteBBox(int *left, int *top, int *right, int *bottom) const
+    {
+        if (!trace_mask_ || !trace_outline_ || !w_ || !h_ || !tw_ || !th_) return false;
+        int minx = tw_, miny = th_, maxx = -1, maxy = -1;
+        for (int y = 0; y < th_; ++y) {
+            const uint8_t *mr = trace_mask_ + (size_t)y * (size_t)tw_;
+            const uint8_t *orow = trace_outline_ + (size_t)y * (size_t)tw_;
+            for (int x = 0; x < tw_; ++x) {
+                if (mr[x] || orow[x]) {
+                    if (x < minx) minx = x;
+                    if (x > maxx) maxx = x;
+                    if (y < miny) miny = y;
+                    if (y > maxy) maxy = y;
+                }
+            }
+        }
+        if (maxx < minx || maxy < miny) return false;
+        const float fx = (float)w_ / (float)tw_;
+        const float fy = (float)h_ / (float)th_;
+        *left = (int)floorf((float)minx * fx);
+        *top = (int)floorf((float)miny * fy);
+        *right = (int)ceilf((float)(maxx + 1) * fx);
+        *bottom = (int)ceilf((float)(maxy + 1) * fy);
+        if (*left < 0) *left = 0;
+        if (*top < 0) *top = 0;
+        if (*right > w_) *right = w_;
+        if (*bottom > h_) *bottom = h_;
+        return *right > *left && *bottom > *top;
+    }
+
+    /* Convert the RGB565 framebuffer to ARGB8888 where only (silhouette OR
+     * outline) cells are opaque; everything else becomes fully transparent.
+     * Used by the SYSTEM_ALERT_WINDOW desktop-pet draw layer. */
+    void exportSilhouetteArgb(uint32_t *dst, int strideWords) const
+    {
+        if (!buf_ || !dst || !trace_mask_ || !trace_outline_ || w_ <= 0 || h_ <= 0) return;
+        int xmap[3840];
+        for (int x = 0; x < w_; ++x) xmap[x] = (int)(((long long)x * tw_) / w_);
+        for (int y = 0; y < h_; ++y) {
+            const int ty = (int)(((long long)y * th_) / h_);
+            const uint8_t *mr = trace_mask_ + (size_t)ty * (size_t)tw_;
+            const uint8_t *orow = trace_outline_ + (size_t)ty * (size_t)tw_;
+            const uint16_t *srow = buf_ + (size_t)y * (size_t)w_;
+            uint32_t *drow = dst + (size_t)y * (size_t)strideWords;
+            for (int x = 0; x < w_; ++x) {
+                const int tx = xmap[x];
+                if (mr[tx] || orow[tx]) {
+                    const uint16_t p = srow[x];
+                    const uint32_t r = (uint32_t)((p >> 11) & 0x1F);
+                    const uint32_t g = (uint32_t)((p >> 5) & 0x3F);
+                    const uint32_t b = (uint32_t)(p & 0x1F);
+                    drow[x] = 0xFF000000u | ((r << 3 | r >> 2) << 16) |
+                              ((g << 2 | g >> 4) << 8) | (b << 3 | b >> 2);
+                } else {
+                    drow[x] = 0u;
+                }
+            }
+        }
+    }
+
     static uint16_t color565(uint8_t r, uint8_t g, uint8_t b)
     {
         return (uint16_t)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
