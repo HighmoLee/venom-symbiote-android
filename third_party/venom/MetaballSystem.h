@@ -1,6 +1,7 @@
 #pragma once
 #include <Arduino.h>
 #include <M5GFX.h>
+#include <vector>
 #include "config.h"
 #include "SkeletonSystem.h"
 #include "PhysiologySystem.h"
@@ -43,7 +44,7 @@ public:
                       const FluidSymbolSystem &fluid_symbols, float gx, float gy,
                       float ball_x = -1.0f, float ball_y = -1.0f, float ball_r = 0.0f);
 
-    const uint8_t* getFieldBuffer() const { return field_buffer; }
+    const uint8_t* getFieldBuffer() const { return field_buffer.data(); }
 
     uint8_t getFieldValue(int gx, int gy) const {
         if (gx < 0 || gx >= GRID_W || gy < 0 || gy >= GRID_H) return 0;
@@ -55,9 +56,10 @@ public:
     void triggerSpikeBurst(int count, float max_len_boost = 1.0f);
 
 private:
-    /* GRID_W x GRID_H swaps between 80x187 (portrait) and 187x80 (landscape);
-     * the product is the same 14960 cells, so use the fixed maximum size. */
-    uint8_t field_buffer[187 * 80];
+    /* Android port: viewport-dependent grid size (portrait/landscape and
+     * differing device aspect ratios), so resize at init() instead of
+     * assuming the 561x240 world's fixed 14960 cells. */
+    std::vector<uint8_t> field_buffer;
     Droplet droplets[MAX_DROPLETS];
     SpikeEruption spikes[MAX_SPIKE_ERUPTIONS];
 

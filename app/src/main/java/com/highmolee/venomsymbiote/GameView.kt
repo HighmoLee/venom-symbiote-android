@@ -172,15 +172,19 @@ class GameView(context: Context) : View(context), SensorEventListener {
 
     /**
      * Called by MainActivity on start and whenever the display rotates.
-     * The native world/framebuffer must already be switched with
-     * NativeBridge.nativeSetOrientation(landscape).
+     * The native viewport/framebuffer must already be switched with
+     * NativeBridge.nativeSetViewport(width, height) / nativeInit(...).
      */
     fun applyDisplayOrientation(landscape: Boolean, rotation: Int) {
         displayRotation = rotation
-        val newW = if (landscape) FRAME_H else FRAME_W
-        val newH = if (landscape) FRAME_W else FRAME_H
-        logicalW = if (landscape) LOGICAL_H else LOGICAL_W
-        logicalH = if (landscape) LOGICAL_W else LOGICAL_H
+        // Viewport-adaptive: the native side computes logical dimensions and
+        // the framebuffer size from the actual display (not hardcoded 1644x3840).
+        val newW = NativeBridge.nativeFrameWidth()
+        val newH = NativeBridge.nativeFrameHeight()
+        val lw = NativeBridge.nativeLogicalWidth()
+        val lh = NativeBridge.nativeLogicalHeight()
+        if (lw > 0 && lh > 0) { logicalW = lw.toFloat(); logicalH = lh.toFloat() }
+        if (newW <= 0 || newH <= 0) return
         if (newW != frameBitmap.width || newH != frameBitmap.height) {
             val old = frameBitmap
             frameBitmap = Bitmap.createBitmap(newW, newH, Bitmap.Config.RGB_565)

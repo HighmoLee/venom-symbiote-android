@@ -4,13 +4,13 @@
 #include <algorithm>
 
 MetaballSystem::MetaballSystem() {
-    memset(field_buffer, 0, sizeof(field_buffer));
+    field_buffer.clear();
     for (int i = 0; i < MAX_DROPLETS; ++i) droplets[i].active = false;
     for (int i = 0; i < MAX_SPIKE_ERUPTIONS; ++i) spikes[i].active = false;
 }
 
 void MetaballSystem::init() {
-    memset(field_buffer, 0, sizeof(field_buffer));
+    field_buffer.assign((size_t)GRID_W * (size_t)GRID_H, 0);
     for (int i = 0; i < MAX_DROPLETS; ++i) droplets[i].active = false;
     for (int i = 0; i < MAX_SPIKE_ERUPTIONS; ++i) spikes[i].active = false;
     auto_droplet_timer = 0.0f;
@@ -284,7 +284,7 @@ void MetaballSystem::addMetaballToField(float cx, float cy, float rx, float ry, 
 void MetaballSystem::computeField(const SkeletonSystem &skeleton, const PhysiologySystem &physiology,
                                   const FluidSymbolSystem &fluid_symbols, float gx, float gy,
                                   float ball_x, float ball_y, float ball_r) {
-    memset(field_buffer, 0, sizeof(field_buffer));
+    memset(field_buffer.data(), 0, field_buffer.size());
 
     // 1. 骨架主球坚实融合 (无连续旋转变形，纯正饱满水滴长条)
     int node_count = skeleton.getNodeCount();

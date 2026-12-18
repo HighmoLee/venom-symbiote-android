@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.util.Log
+import android.util.DisplayMetrics
 import android.view.Surface
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -30,6 +31,8 @@ class MainActivity : Activity() {
     private lateinit var root: FrameLayout
     private var lastLandscape = false
     private var lastRotation = Surface.ROTATION_0
+    private var lastViewportW = 0
+    private var lastViewportH = 0
     private var pendingDesktopEntry = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -37,11 +40,18 @@ class MainActivity : Activity() {
         alive = true
         LlmWorker.init(applicationContext)
         val rotation = currentDisplayRotation()
-        val landscape = isLandscapeRotation(rotation) ||
+        val vp0 = currentViewportSize()
+        val landscape = vp0.first > vp0.second ||
             resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        var vpW = vp0.first
+        var vpH = vp0.second
+        if ((vpW > vpH) != landscape) { val t = vpW; vpW = vpH; vpH = t }
         lastRotation = rotation
         lastLandscape = landscape
-        NativeBridge.nativeInit(filesDir.absolutePath, landscape)
+        lastViewportW = vpW
+        lastViewportH = vpH
+        Log.i(TAG, "initial viewport ${vpW}x${vpH} rotation=$rotation")
+        NativeBridge.nativeInit(filesDir.absolutePath, vpW, vpH)
         // Restore the last theme picked in the debug console (default: design blue).
         val savedTheme = getSharedPreferences("venom_settings", MODE_PRIVATE).getInt("theme", 0)
         NativeBridge.nativeSetTheme(savedTheme)
@@ -95,19 +105,42 @@ class MainActivity : Activity() {
         return rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270
     }
 
+    private fun currentViewportSize(): Pair<Int, Int> {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val b = windowManager.currentWindowMetrics.bounds
+                if (b.width() > 0 && b.height() > 0) return Pair(b.width(), b.height())
+            } else {
+                val dm = DisplayMetrics()
+                @Suppress("DEPRECATION")
+                windowManager.defaultDisplay.getRealMetrics(dm)
+                if (dm.widthPixels > 0 && dm.heightPixels > 0) return Pair(dm.widthPixels, dm.heightPixels)
+            }
+        } catch (_: Throwable) {}
+        val dm = resources.displayMetrics
+        return Pair(dm.widthPixels, dm.heightPixels)
+    }
+
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         val rotation = currentDisplayRotation()
         val landscape = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
-        if (landscape == lastLandscape && rotation == lastRotation) return
-        applyOrientationChange(landscape, rotation)
+        val vp0 = currentViewportSize()
+        var vpW = vp0.first
+        var vpH = vp0.second
+        if ((vpW > vpH) != landscape) { val t = vpW; vpW = vpH; vpH = t }
+        if (landscape == lastLandscape && rotation == lastRotation &&
+            vpW == lastViewportW && vpH == lastViewportH) return
+        applyOrientationChange(vpW, vpH, landscape, rotation)
     }
 
-    private fun applyOrientationChange(landscape: Boolean, rotation: Int) {
-        Log.i(TAG, "orientation change: landscape=$landscape rotation=$rotation")
-        NativeBridge.nativeSetOrientation(landscape)
+    private fun applyOrientationChange(vpW: Int, vpH: Int, landscape: Boolean, rotation: Int) {
+        Log.i(TAG, "viewport change: ${vpW}x${vpH} landscape=$landscape rotation=$rotation")
+        NativeBridge.nativeSetViewport(vpW, vpH)
         lastLandscape = landscape
         lastRotation = rotation
+        lastViewportW = vpW
+        lastViewportH = vpH
         val wasOpen = console.isExpanded()
         root.removeView(console)
         console.dispose()
@@ -122,10 +155,15 @@ class MainActivity : Activity() {
 
     private fun syncOrientationFromDisplay() {
         val rotation = currentDisplayRotation()
-        val landscape = isLandscapeRotation(rotation) ||
+        val vp0 = currentViewportSize()
+        var vpW = vp0.first
+        var vpH = vp0.second
+        val landscape = vpW > vpH ||
             resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-        if (landscape != lastLandscape || rotation != lastRotation) {
-            applyOrientationChange(landscape, rotation)
+        if ((vpW > vpH) != landscape) { val t = vpW; vpW = vpH; vpH = t }
+        if (landscape != lastLandscape || rotation != lastRotation ||
+            vpW != lastViewportW || vpH != lastViewportH) {
+            applyOrientationChange(vpW, vpH, landscape, rotation)
         }
     }
 

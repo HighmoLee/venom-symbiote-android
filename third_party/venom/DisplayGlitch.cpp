@@ -148,7 +148,7 @@ void DisplayGlitch::apply(M5Canvas &canvas) const {
     const int dh = canvas.deviceHeight();
     const float sx = canvas.scaleX();
     const float sy = canvas.scaleY();
-    static uint16_t line_buf[3840]; /* longest device row (landscape 3840px wide) */
+    static uint16_t line_buf[8192]; /* max device row (viewport-adaptive; was fixed 3840) */
 
     for (int e = 0; e < MAX_GLITCH_EVENTS; ++e) {
         const GlitchEvent &ev = events[e];

@@ -37,16 +37,16 @@
 - **记忆**：与上游相同的 `VEN2` 状态结构体（生理、8 维驱动、关系、小模型长期记忆 EMA），每 90 秒按变化阈值落盘到应用私有文件；
 - **母星共鸣 LLM**：沿用上游 126445dc 的"母星"提示词与解析语义（`notes` + `expression_urge` / `resentment_delta` / `trust_delta`），HTTPS 由 Kotlin 异步执行；未配置 Key 或请求失败时自动本地独白回退，网络/DNS 失败后 30 秒自动重试，悬浮调试台的 `LLM` 状态会显示最近一次请求状态；
 - **Android 化**：沉浸式全屏、`FLAG_KEEP_SCREEN_ON`、前台服务常驻通知、30 秒无操作自动降亮 + 首次触摸只唤醒、应用内 **CRT 绿半透明悬浮调试台** 替代 `WebConfigPortal`（可拖动、可贴边收起）。
-- **横竖屏自动适配**：跟随系统自动旋转。竖向世界 240×561 → 1644×3840；横向世界 561×240 → 3840×1644（不是把竖屏画面拉伸/旋转）。传感器按屏幕旋转角重映射，世界坐标里的重力、符号气泡、身体行为都以当前屏幕的"下"为准；悬浮调试台会随方向重排。
+- **通用视口适配（v1.4.0）**：不再写死 1644×3840。逻辑世界短边固定 **258** 单位（初版 240，本体/触手/眼睛等约缩小 7.5%），长边按设备宽高比推导并对齐 GRID；帧缓冲用实际设备分辨率（超过约 6.5M 像素自动等比封顶，View 再放大）。启动、旋转、分辨率变化时 `nativeInit(filesDir,w,h)` / `nativeSetViewport(w,h)` 重建世界并恢复状态。X1V 1644×3840→258×603；RedMagic 12 Pro+ 类 1216×2688→258×570。传感器仍按屏幕旋转角重映射，符号气泡/重力/身体行为以当前屏幕下为准；调试台随方向重排。
 - **桌宠形态（Plan A）**：全屏真透明 `TYPE_APPLICATION_OVERLAY` 显示层 + 跟随身体剪影的透明触摸小窗。开启后退回桌面，毒液继续在桌面/其他应用上方漫游；**只有点击本体（真实剪影命中）才互动**，支持单击/双击/三击；触摸小窗外的桌面/其他位置照常穿透。需要 `SYSTEM_ALERT_WINDOW` 特殊权限（首次会跳设置页）；点通知「返回应用」回到游戏。
 
 ## 与上游的关系 / 移植范围
 
 | 项 | 上游 `126445dc` | 本移植 |
 |---|---|---|
-| 目标硬件 | M5StickS3 / ESP32-S3，240×135 | Sony Xperia 1 V，1644×3840（21:9 竖屏） |
-| 画布逻辑坐标 | `SCREEN_W=240, SCREEN_H=135` | **`SCREEN_W=240, SCREEN_H=561`**（240×561 × 6.85 ≈ 1644×3840，保持 240 宽的尺度，实体尺寸/常量原样沿用） |
-| 显示后端 | M5GFX `M5Canvas` | `app/src/main/cpp/shim/m5gfx_shim.h`：直接写入 1644×3840 RGB565，所有图元按原生像素绘制 |
+| 目标硬件 | M5StickS3 / ESP32-S3，240×135 | Android 通用（X1V 1644×3840 为验证机；按运行视口自适应） |
+| 画布逻辑坐标 | `SCREEN_W=240, SCREEN_H=135` | **短边 258**、长边按设备宽高比（X1V 竖屏 258×603；较初版 240 的比例小 7.5%） |
+| 显示后端 | M5GFX `M5Canvas` | `app/src/main/cpp/shim/m5gfx_shim.h`：直接写入设备分辨率 RGB565（可等比封顶），所有图元按原生像素绘制 |
 | 平台服务 | M5Unified（Display/Imu/Mic/Speaker/Power） | Kotlin（View + Bitmap、SensorManager、AudioRecord、VibratorManager、WindowManager） |
 | 设置 | `ConfigManager` + `WebConfigPortal`（53 KB 网页配网） | **未移植**；用游戏内半透明悬浮调试台替代（参考 ESP-Mosaico 网页调试台的 CRT 绿配色与分区布局） |
 | LLM 传输 | WiFi + HTTPS + FreeRTOS 任务 | 注入式传输：C++ 组装请求 → JNI 回调 Kotlin → 后台线程 HTTPS → JNI 回填 |
@@ -69,10 +69,10 @@
 
 ### 原生分辨率渲染方案
 
-- 引擎逻辑空间仍是小坐标（240×561），所有行为/阈值无需按像素面积重标定；
-- `M5Canvas::createSprite(240,561)` 在内部申请 **1644×3840 RGB565** 帧缓冲（约 12.6 MB），`scaleX≈6.850`、`scaleY≈6.845`；
+- 引擎逻辑空间仍是小坐标（短边 258 + 设备比例长边），行为/阈值基本原样；个别上游 240×135 量纲常量仍在（见已知限制）；
+- `M5Canvas::createSprite(SCREEN_W,SCREEN_H)` 在内部申请**设备实际分辨率**的 RGB565 帧缓冲（X1V 1644×3840 约 12.6 MB；大屏超过约 6.5M 像素时等比缩小，再由 GameView 放大），X1V 缩放约 6.37×；
 - `fillRect/fillCircle/fillEllipse/fillTriangle/drawLine/drawCircle/drawPixel/drawString` 等全部按缩放后的**设备像素**直接光栅化；文字（5×7 ASCII 与 12×12 中文点阵）同样按原生像素块绘制；
-- `GameView` 把这份帧缓冲 memcpy 到 `Bitmap.Config.RGB_565`，1:1 绘制在 `View` 上（系统窗口实测 1644×3840，全屏无系统栏）。
+- `GameView` 通过 `nativeFrameWidth/Height` 动态重建 `RGB_565` Bitmap，在 `View` 上 1:1 或等比缩放绘制（视口变化会 recycle 旧图）。
 
 ## 构建
 
@@ -127,7 +127,7 @@ keyPassword=***
 | **四指轻点** | 打开/收起 悬浮调试台 |
 | 通知栏「调试台」按钮 | 打开悬浮调试台 |
 | 摇动 / 甩动 / 倒置 / 敲击机身 | IMU 感知（与上游 main.cpp 的 shake/sling/dizzy/IMU tap 分类一致） |
-| 系统自动旋转 | 整屏（引擎世界 + 悬浮调试台 + 触摸映射）跟随横竖屏；横向为 561×240 逻辑世界、3840×1644 原生画布 |
+| 系统自动旋转 | 整屏（引擎世界 + 悬浮调试台 + 触摸映射）跟随横竖屏；逻辑短边 258、长边按设备比例；X1V 竖 258×603 / 横 603×258 |
 
 > 双指/三指/四指轻点仅改变 `pointerCount`，不需要按住；三指以上瞬间抬起即可。
 
@@ -149,14 +149,15 @@ keyPassword=***
 ### 桌宠形态（Plan A）
 
 - 入口：悬浮调试台「DEBUG / 调试」→「桌宠形态 →」。第一次会跳到系统「显示在其他应用上层」页，允许后自动退回桌面；已授权则直接开启。也可以 `adb shell am start ... --ez desktop true`（测试）。
-- 开启后 `VenomService` 继续前台保活，`DesktopPetMode` 接管引擎 tick（~30fps，按耗时调度）、加速度计和两个 overlay 窗口：全屏绘制层完全不可触摸（`FLAG_NOT_TOUCHABLE`），只有显示；小触摸窗随当前可见剪影的 bbox 移动。
+- 开启后 `VenomService` 继续前台保活，`DesktopPetMode` 接管引擎 tick（~60fps，按耗时调度）、加速度计和两个 overlay 窗口：全屏绘制层完全不可触摸（`FLAG_NOT_TOUCHABLE`），只有显示；小触摸窗随当前可见剪影的 bbox 移动。
 - 互动只在本体：`nativeHitTest(rawX, rawY)` 用 2× 逻辑剪影掩码判定，点击眼睛/身体/触手/白描边才算；空白角落不互动（但会被小窗吞掉不会落到底层）。单击/双击/三击走原来的 380ms 连击计时 → `nativeTapAt`。不做长按、多指等游戏内手势。
 - 透明输出：`nativeBlitFrameArgb` 逐设备像素把 RGB565 + trace mask/outline 转 ARGB8888，mask 外 alpha=0；背景/壁纸/其他应用都真实透出。PEEK 只露眼或触须时，bbox 也按实际可见剪影给出。
 - 会显示在桌面上的：毒液本体/触手/眼睛/白描边、捕食特效、**所有小虫（甲虫 crawler 与飞虫 flyer 都在 `PreyBugSystem::draw` 里，已单独纳入 bug mask）**。玻璃裂纹/破洞/穿屏触手/游戏 HUD/意识心流只在游戏主画面里渲染，不进桌面浮层（桌面模式不破坏其他应用画面）。
 - v1.3.1 修复：ARGB 导出红蓝通道反了（眼睛血丝此前显示成蓝色，现为红/粉色）；小虫此前落在 trace 外而完全透明，现在可见；触摸窗按屏幕/帧缓冲比例换算并支持取消（移动/多指/长按不算点击）；无剪影时触摸窗设为 `FLAG_NOT_TOUCHABLE`；方向重置更彻底。
 - v1.3.2 修复桌宠抖动：对照上游主循环确认所有系统 update 都在；根因是桌宠循环只有 ~30fps，每帧约 21ms（其中 ARGB 导出 13.3ms）。现在 ARGB 导出改为 1/3 分辨率（1280×548 / 548×1280）后在 View 里放大 3×，导出降到 ~3.4ms；桌宠循环目标提到 ~60fps（实机 `venom` fps 58–61，dt 平均 16.7ms，tick 7.3ms + blit 3.4ms + touch 0.8ms）。另修复方向重置时 `prev_raw` 归零导致的假敲击（现在用当前样本初始化）。
+- v1.4.0：新增通用 Viewport 框架（见上）；短边 240→258 让本体/游戏内所有实体缩小 7.5%；`MetaballSystem::field_buffer` 改 `std::vector` 按动态 GRID 分配；ARGB 导出步长动态（X1V=3、1216×2688 模拟=2、低分辨率=1）并预计算 x 查找表；轨迹 mask 增量 bbox 让 outline/touch bbox 只扫轮廓范围；桌宠循环改为 `Choreographer` VSYNC 对齐（120Hz 隔帧 / 60Hz 每帧）。已用 `adb shell wm size 1216x2688` 模拟 RedMagic 分辨率验证：`viewport 2688x1216 -> logical 570x258, device 2688x1216, exportStep=2`，桌宠约 60fps。醒屏 X1V 实测约 50–62fps（熄屏/下拉通知栏时系统节流到 25–35fps，不算正常帧率）。
 - 退出：点通知或重新打开 App（`onResume` 检测 `DesktopPetMode.active` 后退出并 `GameView.resumeTicking()`）；通知文案变为「毒液共生体 · 桌宠形态 / 正在桌面漫游 · 点按返回应用」。
-- 已知系统限制：Android 会把 application-overlay 的 alpha 限制在 **0.8**（本人已实测 `lp.alpha=1.0` 也被系统压到 0.8），所以桌宠是 80% 不透明；银行/DRM 等应用可能隐藏 overlay 或过滤触摸；锁屏/状态栏/输入法仍在上面；常驻 30fps 会比游戏内更耗电。
+- 已知系统限制：Android 会把 application-overlay 的 alpha 限制在 **0.8**（本人已实测 `lp.alpha=1.0` 也被系统压到 0.8），所以桌宠是 80% 不透明；银行/DRM 等应用可能隐藏 overlay 或过滤触摸；锁屏/状态栏/输入法仍在上面；常驻 ~60fps 会比游戏内更耗电。
 - 仍需授权 `SYSTEM_ALERT_WINDOW`：正常入口自动跳设置；开发调试可 `adb shell appops set com.highmolee.venomsymbiote SYSTEM_ALERT_WINDOW allow`。
 
 ### adb 调试钩子（可选）
@@ -205,7 +206,7 @@ dist/                     # 预编译已签名 release APK
 
 ## 已知限制
 
-1. **只在这台 Xperia 1 V（1644×3840，Android 17）上实机验证过**。帧缓冲尺寸、逻辑高度 561（= 1644×3840 的 21:9 比例）是按这块屏固定的；其它分辨率/宽高比机型需要改 `m5gfx_shim.h` 的 `VENOM_DEVICE_W/H` 和 `config.h` 的 `SCREEN_H` 并重新适配。
+1. **通用视口框架已在 X1V 真机 + `wm size 1216x2688` 分辨率模拟上验证**；未在 RedMagic 12 Pro+ 真机上亲自验证（用户已装旧版反馈屏幕正常但本体偏大，可升级 v1.4.0）。不同 SoC 性能不同，帧率可能低于 X1V；某些机型可能对 overlay/后台服务/传感器/GMS 有厂商限制。若物理屏特别宽/高，帧缓冲会按 6.5M 像素封顶后由 View 等比放大。
 2. 上游的新系统阈值（裂纹/破洞/花屏/触手）是按 240×135 量纲调的，本移植只做了坐标居中与缩放适配，**没有逐项重新标定**；个别触发频率/视觉尺寸与上游实机可能不同。
 3. 身体/触手边缘仍是上游的格点 metaball 渲染（原生像素光栅化的实心块状）；HUD/中文为 5×7 与 12×12 点阵字体（非矢量/抗锯齿字体）。
 4. 小模型推理、per-frame CPU 光栅化在 8 Gen 2 上约 100–120 fps；低端机/持续高负载发热未测。
@@ -226,4 +227,4 @@ dist/                     # 预编译已签名 release APK
 
 ## English summary
 
-An Android port of [nongxl/venom_esp32](https://github.com/nongxl/venom_esp32) at commit `126445dc` (MIT). NDK C++ engine + Kotlin shell + JNI. The engine renders a 240×561 logical world directly into a native 1644×3840 RGB565 framebuffer (no upscaled screenshot), with touch gestures, accelerometer, microphone DSP, vibration, persistence, foreground service, in-app settings and the upstream "Mother Planet" LLM protocol. Tested on a Sony Xperia 1 V (XQ-DQ72, Android 17). Generated with AI assistance; verified on real hardware by the publisher. Code and signed APK are in this repository; see [Releases](../../releases) for the built APK.
+An Android port of [nongxl/venom_esp32](https://github.com/nongxl/venom_esp32) at commit `126445dc` (MIT). NDK C++ engine + Kotlin shell + JNI. The engine now derives a generic viewport: a 258-unit logical short side (7.5% smaller symbiote than the first port) and an aspect-derived long side, rendered directly into a device-resolution RGB565 framebuffer (capped around 6.5M pixels). Includes auto-rotation, generic device-resolution adaptation (validated on a Sony Xperia 1 V and a simulated 1216×2688 viewport), touch gestures, accelerometer, microphone DSP, vibration, persistence, foreground service, translucent CRT debug console, desktop-pet overlay mode and the upstream "Mother Planet" LLM protocol. Generated with AI assistance; verified on real hardware by the publisher. Code and signed APK are in this repository; see [Releases](../../releases) for the built APK.

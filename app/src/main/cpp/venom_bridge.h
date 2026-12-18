@@ -11,10 +11,12 @@ extern "C" {
 /* Lifecycle */
 void venom_init(void);
 void venom_shutdown(void);
-/* Call with landscape=1 for the 561x240 / 3840x1644 world, 0 for portrait
- * 240x561 / 1644x3840. Can be called before venom_init() or at runtime
- * (reinitialises subsystems and restores saved state). */
-void venom_set_orientation(int landscape);
+/* Generic viewport adaptation. Pass the current display's pixel width/height
+ * (already swapped for orientation). Logical short side is fixed at 258 units
+ * with the long side derived from the aspect; framebuffer uses the device
+ * resolution capped at ~6.5M pixels. Can be called before venom_init() or at
+ * runtime on rotation/resolution change (reinitialises and restores state). */
+void venom_set_viewport(int width, int height);
 
 /* Advance the simulation and render one frame into the internal native
  * framebuffer. dt seconds. accel in g (Android sensor axes, phone upright).
@@ -33,6 +35,9 @@ int venom_frame_height(void);
 int venom_export_argb(uint32_t *out, int strideWords);
 int venom_export_argb_half(uint32_t *out, int strideWords);
 int venom_export_argb_third(uint32_t *out, int strideWords);
+int venom_export_step(void);
+int venom_logical_width(void);
+int venom_logical_height(void);
 int venom_touch_bbox(int *left, int *top, int *right, int *bottom);
 int venom_hit_test(int deviceX, int deviceY);
 

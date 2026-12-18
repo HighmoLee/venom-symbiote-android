@@ -325,3 +325,38 @@
 - 修复方向重置的假敲击：`g_reset_motion_filters` 里原先 `prev_raw_* = 0`，首 tick 的 `jerk=~1g` 会被敲击检测器误判为一次单击；
   现在用当前 `raw_ax/raw_ay/raw_az` 作为 prev。
 - 调试用的 tick stats 日志在确认后已移除；`venom` 每 180 帧的 dbg 行仍保留。
+
+### v1.4.0（通用 Android 视口框架 + 本体缩小 7.5%）
+
+- **去掉写死的 1644×3840/561×240**：
+  - `venom_set_viewport(int width, int height)` 接收当前显示像素宽高（随横竖屏）。逻辑短边固定为 `VENOM_LOGICAL_SHORT_SIDE=258`
+    （原 240 → 屏幕上的本体/触手/眼睛/小虫/符号全部缩小 7.5%），长边按 `short * longPx / shortPx` 取整并对齐到 GRID_SCALE=3 的倍数
+    （X1V 竖 258×603，横 603×258；模拟 1216×2688 竖 258×570，横 570×258）。
+  - `GRID_W/H` 用 ceil 覆盖屏幕；`MetaballSystem::field_buffer` 由 `uint8_t[187*80]` 改成 `std::vector<uint8_t>`，`init()` 根据动态 GRID 分配
+    （X1V 201×86 = 17286 格，比旧 14960 多约 15%），不再假定竖横 GRID 乘积相同。
+  - `g_venom_device_w/h`（`m5gfx_shim.h` inline 全局）由视口函数设置：帧缓冲用设备实际像素；若像素数 > 6,500,000 则等比缩小
+    （GameView/DesktopDrawView 会按 View 大小放大）。`M5Canvas::createSprite` 不再按 vw/vh 硬选常量而是直接用 g_venom_device_w/h。
+  - `DisplayGlitch` 行缓冲与 ARGB 全分辨率导出的 xmap 都放大到 8192，避免将来超宽设备越界。
+  - JNI/Kotlin：`nativeInit(filesDir, width, height)` / `nativeSetViewport(width,height)`（替换旧 nativeSetOrientation(bool)）；
+    新增 `nativeLogicalWidth/Height`、`nativeArgbStep`。`MainActivity.currentViewportSize()` 用 `currentWindowMetrics.bounds`（API30+，
+    fallback DisplayMetrics.realMetrics）在启动和 onConfigurationChanged/onResume 传入真实视口；`GameView.applyDisplayOrientation`
+    从 native 读取 frame/logical 尺寸并动态 recycle/重建 RGB565 Bitmap。`DesktopPetMode` 开始/尺寸变化时调用 nativeSetViewport；
+    用它自己的传感器监听和屏幕尺寸检测覆盖桌宠态旋转。
+- **ARGB 导出步长自适应**：`M5Canvas::desktopExportStep()` = clamp(floor(w_/tw_), floor(h_/th_), 1..3)（tw=2×逻辑），
+  X1V 3、1216×2688 模拟 2、720p 级 1；`DesktopPetMode` 按 nativeArgbStep() 建 bitmap（fw/step×fh/step），JNI 兼容全/半/三分支。
+- **trace 轮廓加速**：`M5Canvas` 增量维护 `trace_min/max_x/y`（traceRectTo/HLineTo 仅对 body mask 记录）；`endOutlineTrace`
+  只扫描轮廓 bbox 及其外扩一格；`silhouetteBBox()` 不再全屏扫描 O(tw*th) 而直接用 bbox。实测 touch 检时从 ~1.0ms → ~0.1ms，
+  native tick 约从 8.6 → 7.2ms（1680p 竖/横不同）。这是为了让 7.5% 更大的逻辑世界仍能维持 ~60fps。
+- **帧节拍与导出加速**：桌宠 Runner 从 `Handler.postDelayed(13ms)` 改成 `Choreographer.FrameCallback`（VSYNC 对齐，120Hz 隔帧 tick、
+  60Hz 每帧 tick）；屏幕熄灭/进入 Doze 时 Choreographer 随系统暂停，不再空转。`exportSilhouetteArgbScaled` 的 trace x 查找表移到内循环外
+  （原来每像素一次 64 位除法，竖屏 1280×548 内循环代价明显）。实测醒屏横屏桌宠 `venom fps` 50–62（最初 62.1，随后 50–55 波动）；
+  熄屏/通知栏下拉时系统会节流到 ~25–35fps，不代表正常使用帧率。
+- **验证**：
+  - X1V 真机首次启动日志：`initial viewport 3840x1644 rotation=3`、`Venom engine ready: logical 603x258, device 3840x1644,
+    scale 6.368x6.372`；旋转到竖屏：`viewport 1644x3840 -> portrait: logical 258x603, device 1644x3840 ... exportStep=3`；
+    `GameView` 重新建 bitmap，截图 3840×1644/1644×3840 正常。
+  - 用 `adb shell wm size 1216x2688` 模拟 RedMagic 12 Pro+ 分辨率：日志 `viewport 2688x1216 -> landscape: logical 570x258,
+    device 2688x1216, scale 4.716x4.713, exportStep=2`，桌宠 tick stats `spentAvg=7.7ms (tick2.9+blit4.7+touch0.0), dtAvg=16.8ms`
+    → ~60fps；截图正常显示 2688×1216 的壁纸+剪影。测试后 `wm size reset` 已恢复 1644×3840。
+  - 说明：RedMagic 12 Pro+ 真机结果尚待用户确认；不同厂商 ROM 的窗口/传感器限制未逐一测试。测试用的临时 tick stats 日志已移除。
+- README 已同步：不再声称 240×561/1644×3840 固定，更新了「通用视口适配」「桌宠形态」「已知限制」等段落。

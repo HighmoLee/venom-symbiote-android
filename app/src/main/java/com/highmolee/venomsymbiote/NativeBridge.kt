@@ -8,10 +8,13 @@ object NativeBridge {
         System.loadLibrary("venom")
     }
 
-    external fun nativeInit(filesDir: String, landscape: Boolean)
-    external fun nativeSetOrientation(landscape: Boolean)
+    external fun nativeInit(filesDir: String, width: Int, height: Int)
+    external fun nativeSetViewport(width: Int, height: Int)
     external fun nativeFrameWidth(): Int
     external fun nativeFrameHeight(): Int
+    external fun nativeLogicalWidth(): Int
+    external fun nativeLogicalHeight(): Int
+    external fun nativeArgbStep(): Int
     external fun nativeTick(dt: Float, ax: Float, ay: Float, az: Float): Int
     external fun nativeBlitFrame(bitmap: Bitmap): Boolean
     external fun nativeBlitFrameArgb(bitmap: Bitmap): Boolean

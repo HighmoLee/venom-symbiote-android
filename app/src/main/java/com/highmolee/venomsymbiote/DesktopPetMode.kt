@@ -27,6 +27,7 @@ import android.view.MotionEvent
 import android.view.Surface
 import android.view.View
 import android.view.WindowManager
+import android.view.Choreographer
 import kotlin.math.hypot
 
 /**
@@ -93,6 +94,7 @@ object DesktopPetMode {
         private val sm = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
         private val displayManager = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
         private val handler = Handler(Looper.getMainLooper())
+        private val choreographer = Choreographer.getInstance()
 
         private var drawView: DesktopDrawView? = null
         private var touchView: DesktopTouchView? = null
@@ -128,20 +130,21 @@ object DesktopPetMode {
             } catch (_: Throwable) { null }
         }
 
-        private val tickRunnable = object : Runnable {
-            override fun run() {
+        private var lastTickFrameNs = 0L
+        /**
+         * VSYNC-aligned desktop loop. Handler postDelayed jittered against the
+         * panel's refresh rate (60Hz panels halved the cadence to ~35 fps when
+         * a 13ms timer missed every other vsync). Choreographer gives one
+         * stable ~16.7ms tick on 60Hz and every 2nd frame on 120Hz.
+         */
+        private val frameCallback = object : Choreographer.FrameCallback {
+            override fun doFrame(frameTimeNanos: Long) {
                 if (!running) return
-                val started = SystemClock.uptimeMillis()
-                tick()
-                if (running) {
-                    val spent = SystemClock.uptimeMillis() - started
-                    // Desktop mode now runs at ~60 fps. At 30 fps the skeleton
-                    // micro-springs visibly shivered; the earlier tick took
-                    // ~21 ms (ARGB export alone ~13 ms). Exporting the
-                    // silhouette at 1/3 resolution cut blit to ~3.4 ms and
-                    // brought the whole tick to ~11.5 ms at ~60 fps.
-                    handler.postDelayed(this, (13L - spent).coerceAtLeast(1L))
+                if (lastTickFrameNs == 0L || frameTimeNanos - lastTickFrameNs >= 12_000_000L) {
+                    lastTickFrameNs = frameTimeNanos
+                    tick()
                 }
+                if (running) choreographer.postFrameCallback(this)
             }
         }
 
@@ -207,11 +210,13 @@ object DesktopPetMode {
             screenH = dm.heightPixels
             landscape = screenW > screenH
             displayRotation = currentRotation()
-            NativeBridge.nativeSetOrientation(landscape)
+            NativeBridge.nativeSetViewport(screenW, screenH)
             val fw = NativeBridge.nativeFrameWidth()
             val fh = NativeBridge.nativeFrameHeight()
             if (fw <= 0 || fh <= 0) return false
-            val bitmap = Bitmap.createBitmap(fw / 3, fh / 3, Bitmap.Config.ARGB_8888)
+            val step = NativeBridge.nativeArgbStep().coerceIn(1, 3)
+            val bitmap = Bitmap.createBitmap(
+                (fw / step).coerceAtLeast(1), (fh / step).coerceAtLeast(1), Bitmap.Config.ARGB_8888)
             frameBitmap = bitmap
             val dv = DesktopDrawView(context, bitmap)
             val dlp = makeDrawParams(screenW, screenH)
@@ -233,13 +238,15 @@ object DesktopPetMode {
             if (acc != null) sm.registerListener(sensorListener, acc, SensorManager.SENSOR_DELAY_GAME)
             running = true
             lastNs = 0L
-            handler.post(tickRunnable)
+            lastTickFrameNs = 0L
+            choreographer.postFrameCallback(frameCallback)
             return true
         }
 
         fun stop() {
             running = false
             handler.removeCallbacksAndMessages(null)
+            try { choreographer.removeFrameCallback(frameCallback) } catch (_: Throwable) {}
             try { sm.unregisterListener(sensorListener) } catch (_: Throwable) {}
             try { touchView?.let { wm.removeView(it) } } catch (_: Throwable) {}
             try { drawView?.let { wm.removeView(it) } } catch (_: Throwable) {}
@@ -259,11 +266,8 @@ object DesktopPetMode {
                 if (sw != screenW || sh != screenH) {
                     screenW = sw
                     screenH = sh
-                    val land = sw > sh
-                    if (land != landscape) {
-                        landscape = land
-                        NativeBridge.nativeSetOrientation(land)
-                    }
+                    landscape = sw > sh
+                    NativeBridge.nativeSetViewport(sw, sh)
                     drawLp?.let { lp ->
                         lp.width = sw
                         lp.height = sh
@@ -273,8 +277,9 @@ object DesktopPetMode {
                 displayRotation = currentRotation()
                 val fw = NativeBridge.nativeFrameWidth()
                 val fh = NativeBridge.nativeFrameHeight()
-                val bw = (fw / 3).coerceAtLeast(1)
-                val bh = (fh / 3).coerceAtLeast(1)
+                val step = NativeBridge.nativeArgbStep().coerceIn(1, 3)
+                val bw = (fw / step).coerceAtLeast(1)
+                val bh = (fh / step).coerceAtLeast(1)
                 var bmp = frameBitmap
                 if (bmp == null || bmp.width != bw || bmp.height != bh) {
                     val old = bmp

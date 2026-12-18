@@ -68,7 +68,6 @@ static TendrilBreakthrough s_tendril;
 static BreachBehavior      s_breach_behavior;
 
 static bool s_inited = false;
-static bool s_landscape_mode = false;
 static int s_events = 0;
 static bool g_reset_motion_filters = false;
 static bool g_btn_a_pulse = false; // one-shot parity with upstream BtnA for physiology/AI sensor hooks
@@ -316,17 +315,43 @@ void venom_push_audio(const int16_t *samples, int count)
 }
 
 /* --------------------------------- init ----------------------------------- */
-static void apply_screen_dims(bool landscape)
+/* Android viewport adaptation:
+ *  - logical short side fixed at 258 units (was 240 -> symbiote ~7.5% smaller)
+ *  - logical long side follows the actual display aspect ratio (grid-rounded)
+ *  - framebuffer uses the real device pixel size, capped at ~6.5M pixels for
+ *    CPU/thermal safety; GameView scales if a larger panel was capped.
+ *  Ported 1:1 for Xperia 1 V (1644x3840 -> 258x603, 3.18 trace cells/px -> export step 3),
+ *  RedMagic 12 Pro+ (~1216x2688 -> 258x570 -> export step 2), 720p devices step 1. */
+static constexpr int VENOM_LOGICAL_SHORT_SIDE = 258;
+static constexpr long long VENOM_MAX_RENDER_PIXELS = 6500000LL;
+
+static void apply_viewport_dims(int width, int height)
 {
-    if (landscape) {
-        SCREEN_W = 561;
-        SCREEN_H = 240;
+    if (width < 1) width = 1;
+    if (height < 1) height = 1;
+    if (width >= height) {
+        SCREEN_H = VENOM_LOGICAL_SHORT_SIDE; // 258 is divisible by GRID_SCALE
+        int long_side = (int)lroundf((float)VENOM_LOGICAL_SHORT_SIDE * (float)width / (float)height);
+        long_side = ((long_side + 1) / GRID_SCALE) * GRID_SCALE;
+        SCREEN_W = std::max(GRID_SCALE * 20, long_side);
     } else {
-        SCREEN_W = 240;
-        SCREEN_H = 561;
+        SCREEN_W = VENOM_LOGICAL_SHORT_SIDE;
+        int long_side = (int)lroundf((float)VENOM_LOGICAL_SHORT_SIDE * (float)height / (float)width);
+        long_side = ((long_side + 1) / GRID_SCALE) * GRID_SCALE;
+        SCREEN_H = std::max(GRID_SCALE * 20, long_side);
     }
-    GRID_W = SCREEN_W / GRID_SCALE;
-    GRID_H = SCREEN_H / GRID_SCALE;
+    GRID_W = (SCREEN_W + GRID_SCALE - 1) / GRID_SCALE;
+    GRID_H = (SCREEN_H + GRID_SCALE - 1) / GRID_SCALE;
+
+    const long long pixels = (long long)width * (long long)height;
+    double scale = 1.0;
+    if (pixels > VENOM_MAX_RENDER_PIXELS) {
+        scale = std::sqrt((double)VENOM_MAX_RENDER_PIXELS / (double)pixels);
+    }
+    int dw = (int)lroundf((float)(width * scale));
+    int dh = (int)lroundf((float)(height * scale));
+    g_venom_device_w = std::max(1, std::min(dw, VENOM_MAX_DEVICE_DIM));
+    g_venom_device_h = std::max(1, std::min(dh, VENOM_MAX_DEVICE_DIM));
 }
 
 static void initialize_subsystems(bool restore_saved_state)
@@ -358,22 +383,22 @@ static void initialize_subsystems(bool restore_saved_state)
     s_breach_behavior.init();
 }
 
-void venom_set_orientation(int landscape)
+void venom_set_viewport(int width, int height)
 {
-    const bool land = landscape != 0;
-    if (!s_inited) {
-        s_landscape_mode = land;
-        apply_screen_dims(land);
+    if (width < 1 || height < 1) return;
+    const int old_sw = SCREEN_W, old_sh = SCREEN_H;
+    const int old_dw = g_venom_device_w, old_dh = g_venom_device_h;
+    apply_viewport_dims(width, height);
+    if (SCREEN_W == old_sw && SCREEN_H == old_sh &&
+        g_venom_device_w == old_dw && g_venom_device_h == old_dh) {
         return;
     }
-    if (land == s_landscape_mode) return;
+    if (!s_inited) return;
 
-    /* Persist the symbiote's state, rebuild the world with swapped dimensions
-     * and restore physiology/drives/relationship from the just-written blob. */
+    /* Persist the symbiote's state, rebuild the world with the new viewport
+     * dimensions and restore physiology/drives/relationship from the blob. */
     writeVenomState();
     s_inited = false;
-    s_landscape_mode = land;
-    apply_screen_dims(land);
     initialize_subsystems(true);
     s_events = 0;
     g_reset_motion_filters = true;
@@ -381,15 +406,15 @@ void venom_set_orientation(int landscape)
     g_llm_force_now.store(false);
     s_last_micros = micros();
     s_inited = true;
-    BLOG("orientation -> %s: logical %dx%d, device %dx%d, scale %.3fx%.3f",
-         land ? "landscape" : "portrait", SCREEN_W, SCREEN_H, s_canvas.deviceWidth(),
-         s_canvas.deviceHeight(), (double)s_canvas.scaleX(), (double)s_canvas.scaleY());
+    BLOG("viewport %dx%d -> %s: logical %dx%d, device %dx%d, scale %.3fx%.3f, exportStep=%d",
+         width, height, SCREEN_W > SCREEN_H ? "landscape" : "portrait", SCREEN_W, SCREEN_H,
+         s_canvas.deviceWidth(), s_canvas.deviceHeight(),
+         (double)s_canvas.scaleX(), (double)s_canvas.scaleY(), s_canvas.desktopExportStep());
 }
 
 void venom_init(void)
 {
     if (s_inited) return;
-    apply_screen_dims(s_landscape_mode);
     initialize_subsystems(true);
 
     s_last_micros = micros();
@@ -900,6 +925,9 @@ const uint16_t *venom_frame_buffer(void)
 }
 int venom_frame_width(void) { return s_canvas.deviceWidth(); }
 int venom_frame_height(void) { return s_canvas.deviceHeight(); }
+int venom_logical_width(void) { return SCREEN_W; }
+int venom_logical_height(void) { return SCREEN_H; }
+int venom_export_step(void) { return s_canvas.desktopExportStep(); }
 
 /* Desktop-pet: export only the traced bright body/outline as opaque ARGB. */
 int venom_export_argb(uint32_t *out, int strideWords)

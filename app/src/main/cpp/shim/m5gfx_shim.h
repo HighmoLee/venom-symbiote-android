@@ -46,6 +46,13 @@
 #define VENOM_DEVICE_H 3840
 #endif
 
+/* Android viewport adaptation: the bridge changes these device framebuffer
+ * dimensions for the current phone/orientation before createSprite(). They
+ * default to the Xperia 1 V native panel, but arbitrary devices work too. */
+inline int g_venom_device_w = VENOM_DEVICE_W;
+inline int g_venom_device_h = VENOM_DEVICE_H;
+constexpr int VENOM_MAX_DEVICE_DIM = 8192;
+
 static inline uint16_t dev_color(uint16_t c) { return c; }
 
 namespace fonts {
@@ -66,15 +73,10 @@ public:
         release();
         vw_ = w > 0 ? w : 1;
         vh_ = h > 0 ? h : 1;
-        /* 1644x3840 in portrait; when the logical world is the swapped
-         * landscape 561x240, the framebuffer is the swapped 3840x1644. */
-        if (vw_ > vh_) {
-            w_ = VENOM_DEVICE_H;
-            h_ = VENOM_DEVICE_W;
-        } else {
-            w_ = VENOM_DEVICE_W;
-            h_ = VENOM_DEVICE_H;
-        }
+        /* Set by venom_set_viewport() from the real Android display size
+         * (portrait/landscape and aspect-ratio aware). */
+        w_ = g_venom_device_w;
+        h_ = g_venom_device_h;
         sx_ = (float)w_ / (float)vw_;
         sy_ = (float)h_ / (float)vh_;
         buf_ = new (std::nothrow) uint16_t[(size_t)w_ * (size_t)h_];
@@ -88,6 +90,10 @@ public:
         trace_mask_ = new (std::nothrow) uint8_t[(size_t)tw_ * (size_t)th_];
         trace_outline_ = new (std::nothrow) uint8_t[(size_t)tw_ * (size_t)th_];
         trace_bug_mask_ = new (std::nothrow) uint8_t[(size_t)tw_ * (size_t)th_];
+        trace_min_x_ = tw_;
+        trace_min_y_ = th_;
+        trace_max_x_ = -1;
+        trace_max_y_ = -1;
         trace_active_ = false;
         bug_trace_active_ = false;
     }
@@ -99,6 +105,10 @@ public:
     {
         if (!trace_mask_ || !trace_outline_) return;
         memset(trace_mask_, 0, (size_t)tw_ * (size_t)th_);
+        trace_min_x_ = tw_;
+        trace_min_y_ = th_;
+        trace_max_x_ = -1;
+        trace_max_y_ = -1;
         trace_active_ = true;
     }
 
@@ -110,12 +120,17 @@ public:
         uint8_t *m = trace_mask_;
         uint8_t *out = trace_outline_;
         memset(out, 0, (size_t)TW * TH);
-        for (int y = 1; y < TH - 1; ++y) {
+        if (trace_max_x_ < trace_min_x_ || trace_max_y_ < trace_min_y_) return;
+        const int oy_start = std::max(1, trace_min_y_ - 1);
+        const int oy_end = std::min(TH - 2, trace_max_y_ + 1);
+        const int ox_start = std::max(1, trace_min_x_ - 1);
+        const int ox_end = std::min(TW - 2, trace_max_x_ + 1);
+        for (int y = oy_start; y <= oy_end; ++y) {
             const uint8_t *row = m + (size_t)y * TW;
             const uint8_t *up = m + (size_t)(y - 1) * TW;
             const uint8_t *dn = m + (size_t)(y + 1) * TW;
             uint8_t *orow = out + (size_t)y * TW;
-            for (int x = 1; x < TW - 1; ++x) {
+            for (int x = ox_start; x <= ox_end; ++x) {
                 if (row[x]) continue;
                 if (row[x - 1] || row[x + 1] || up[x - 1] || up[x] || up[x + 1] ||
                     dn[x - 1] || dn[x] || dn[x + 1]) {
@@ -125,16 +140,20 @@ public:
         }
         const float fx = (float)w_ / (float)TW;
         const float fy = (float)h_ / (float)TH;
-        for (int y = 0; y < TH; ++y) {
+        const int ry0 = std::max(0, trace_min_y_ - 1);
+        const int ry1 = std::min(TH, trace_max_y_ + 2);
+        const int rx0 = std::max(0, trace_min_x_ - 1);
+        const int rx1 = std::min(TW, trace_max_x_ + 2);
+        for (int y = ry0; y < ry1; ++y) {
             const uint8_t *orow = out + (size_t)y * TW;
             const int dy0 = (int)floorf((float)y * fy);
             int dy1 = (int)floorf((float)(y + 1) * fy);
             if (dy1 <= dy0) dy1 = dy0 + 1;
-            int x = 0;
-            while (x < TW) {
+            int x = rx0;
+            while (x < rx1) {
                 if (!orow[x]) { ++x; continue; }
                 int x2 = x + 1;
-                while (x2 < TW && orow[x2]) ++x2;
+                while (x2 < rx1 && orow[x2]) ++x2;
                 const int dx0 = (int)floorf((float)x * fx);
                 int dx1 = (int)floorf((float)x2 * fx);
                 if (dx1 <= dx0) dx1 = dx0 + 1;
@@ -184,20 +203,13 @@ public:
     bool silhouetteBBox(int *left, int *top, int *right, int *bottom) const
     {
         if (!trace_mask_ || !trace_outline_ || !w_ || !h_ || !tw_ || !th_) return false;
-        int minx = tw_, miny = th_, maxx = -1, maxy = -1;
-        for (int y = 0; y < th_; ++y) {
-            const uint8_t *mr = trace_mask_ + (size_t)y * (size_t)tw_;
-            const uint8_t *orow = trace_outline_ + (size_t)y * (size_t)tw_;
-            for (int x = 0; x < tw_; ++x) {
-                if (mr[x] || orow[x]) {
-                    if (x < minx) minx = x;
-                    if (x > maxx) maxx = x;
-                    if (y < miny) miny = y;
-                    if (y > maxy) maxy = y;
-                }
-            }
-        }
-        if (maxx < minx || maxy < miny) return false;
+        if (trace_max_x_ < trace_min_x_ || trace_max_y_ < trace_min_y_) return false;
+        /* trace_mask_ bounds are maintained incrementally while tracing; the
+         * outline can extend one trace cell beyond it. */
+        const int minx = std::max(0, trace_min_x_ - 1);
+        const int miny = std::max(0, trace_min_y_ - 1);
+        const int maxx = std::min(tw_ - 1, trace_max_x_ + 1);
+        const int maxy = std::min(th_ - 1, trace_max_y_ + 1);
         const float fx = (float)w_ / (float)tw_;
         const float fy = (float)h_ / (float)th_;
         *left = (int)floorf((float)minx * fx);
@@ -217,7 +229,7 @@ public:
     void exportSilhouetteArgb(uint32_t *dst, int strideWords) const
     {
         if (!buf_ || !dst || !trace_mask_ || !trace_outline_ || w_ <= 0 || h_ <= 0) return;
-        int xmap[3840];
+        int xmap[VENOM_MAX_DEVICE_DIM];
         for (int x = 0; x < w_; ++x) xmap[x] = (int)(((long long)x * tw_) / w_);
         for (int y = 0; y < h_; ++y) {
             const int ty = (int)(((long long)y * th_) / h_);
@@ -261,6 +273,14 @@ public:
         const int outW = w_ / step;
         const int outH = h_ / step;
         const int half = step / 2;
+        /* Precompute the trace-cell x lookup once per call. Doing the 64-bit
+         * multiply/divide inside the inner loop cost ~2-4 ms per frame in
+         * portrait (1280 rows x 548 cols) and was the main blit bottleneck. */
+        int xmap[VENOM_MAX_DEVICE_DIM];
+        for (int ox = 0; ox < outW; ++ox) {
+            const int sx = ox * step + half;
+            xmap[ox] = (int)(((long long)sx * tw_) / w_);
+        }
         for (int oy = 0; oy < outH; ++oy) {
             const int sy = oy * step + half;
             const int ty = (int)(((long long)sy * th_) / h_);
@@ -271,7 +291,7 @@ public:
             uint32_t *drow = dst + (size_t)oy * (size_t)strideWords;
             for (int ox = 0; ox < outW; ++ox) {
                 const int sx = ox * step + half;
-                const int tx = (int)(((long long)sx * tw_) / w_);
+                const int tx = xmap[ox];
                 if (mr[tx] || orow[tx] || (bugrow && bugrow[tx])) {
                     const uint16_t p = srow[sx];
                     const uint32_t r5 = (uint32_t)((p >> 11) & 0x1F);
@@ -296,6 +316,18 @@ public:
     void exportSilhouetteArgbThird(uint32_t *dst, int strideWords) const
     {
         exportSilhouetteArgbScaled(dst, strideWords, 3);
+    }
+
+    /* Largest safe center-sampling stride for this device resolution: a trace
+     * cell must still cover at least `step` device pixels. Xperia 1 V -> 3,
+     * RedMagic ~2, 720p devices -> 1 (full resolution). */
+    int desktopExportStep() const
+    {
+        if (!trace_mask_ || !trace_outline_ || tw_ <= 0 || th_ <= 0) return 1;
+        int step = std::min(w_ / tw_, h_ / th_);
+        if (step < 1) step = 1;
+        if (step > 3) step = 3;
+        return step;
     }
 
     static uint16_t color565(uint8_t r, uint8_t g, uint8_t b)
@@ -762,6 +794,12 @@ private:
         if (lx1 > tw_) lx1 = tw_;
         if (ly1 > th_) ly1 = th_;
         if (lx1 <= lx0 || ly1 <= ly0) return;
+        if (dst == trace_mask_) {
+            if (lx0 < trace_min_x_) trace_min_x_ = lx0;
+            if (lx1 - 1 > trace_max_x_) trace_max_x_ = lx1 - 1;
+            if (ly0 < trace_min_y_) trace_min_y_ = ly0;
+            if (ly1 - 1 > trace_max_y_) trace_max_y_ = ly1 - 1;
+        }
         for (int ly = ly0; ly < ly1; ++ly) {
             memset(dst + (size_t)ly * tw_ + lx0, 1, (size_t)(lx1 - lx0));
         }
@@ -784,6 +822,12 @@ private:
         if (lx1 <= lx0) return;
         if (lx0 < 0) lx0 = 0;
         if (lx1 > tw_) lx1 = tw_;
+        if (dst == trace_mask_) {
+            if (lx0 < trace_min_x_) trace_min_x_ = lx0;
+            if (lx1 - 1 > trace_max_x_) trace_max_x_ = lx1 - 1;
+            if (ly < trace_min_y_) trace_min_y_ = ly;
+            if (ly > trace_max_y_) trace_max_y_ = ly;
+        }
         memset(dst + (size_t)ly * tw_ + lx0, 1, (size_t)(lx1 - lx0));
     }
 
@@ -799,6 +843,7 @@ private:
     uint8_t *trace_outline_ = nullptr;
     uint8_t *trace_bug_mask_ = nullptr;
     int tw_ = 0, th_ = 0;
+    int trace_min_x_ = 0, trace_min_y_ = 0, trace_max_x_ = -1, trace_max_y_ = -1;
     bool trace_active_ = false;
     bool bug_trace_active_ = false;
 };

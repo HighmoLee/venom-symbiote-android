@@ -43,7 +43,7 @@ static jstring utf(JNIEnv *env, const char *s)
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_highmolee_venomsymbiote_NativeBridge_nativeInit(JNIEnv *env, jobject, jstring filesDir,
-                                                           jboolean landscape)
+                                                           jint width, jint height)
 {
     if (!g_bridge_class) {
         jclass cls = env->FindClass("com/highmolee/venomsymbiote/NativeBridge");
@@ -59,16 +59,16 @@ Java_com_highmolee_venomsymbiote_NativeBridge_nativeInit(JNIEnv *env, jobject, j
         venom_set_files_dir(dir);
         env->ReleaseStringUTFChars(filesDir, dir);
     }
-    venom_set_orientation(landscape ? 1 : 0);
+    venom_set_viewport((int)width, (int)height);
     venom_init();
     venom_set_llm_transport(g_on_llm_request ? android_llm_transport : nullptr);
     JLOG("nativeInit done");
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_highmolee_venomsymbiote_NativeBridge_nativeSetOrientation(JNIEnv *, jobject, jboolean landscape)
+Java_com_highmolee_venomsymbiote_NativeBridge_nativeSetViewport(JNIEnv *, jobject, jint width, jint height)
 {
-    venom_set_orientation(landscape ? 1 : 0);
+    venom_set_viewport((int)width, (int)height);
     return JNI_TRUE;
 }
 
@@ -82,6 +82,24 @@ extern "C" JNIEXPORT jint JNICALL
 Java_com_highmolee_venomsymbiote_NativeBridge_nativeFrameHeight(JNIEnv *, jobject)
 {
     return venom_frame_height();
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_highmolee_venomsymbiote_NativeBridge_nativeLogicalWidth(JNIEnv *, jobject)
+{
+    return venom_logical_width();
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_highmolee_venomsymbiote_NativeBridge_nativeLogicalHeight(JNIEnv *, jobject)
+{
+    return venom_logical_height();
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_highmolee_venomsymbiote_NativeBridge_nativeArgbStep(JNIEnv *, jobject)
+{
+    return venom_export_step();
 }
 
 extern "C" JNIEXPORT jint JNICALL

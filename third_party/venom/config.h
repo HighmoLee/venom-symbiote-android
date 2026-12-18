@@ -10,17 +10,18 @@
 //  M5StickS3 / ESP32-S3 Venom Symbiote Configuration
 // ─────────────────────────────────────────────────────────────
 
-// Android port: logical world. Keeps the upstream 240-unit short-side scale so
-// tuned constants stay valid. Default is the portrait 21:9 world 240x561
-// (1644x3840). The bridge can swap it to landscape 561x240 (3840x1644) at
-// runtime when the phone rotates; all code below reads these variables live.
-inline int SCREEN_W = 240;
-inline int SCREEN_H = 561;
+// Android port: logical world. Keeps the upstream unit scale but uses a
+// viewport-derived short side (258 units, was 240 = ~7.5% smaller symbiote on
+// screen) and derives the long side from the device aspect ratio. The bridge
+// sets these live for each phone / orientation. Defaults match the Xperia 1 V
+// portrait 21:9 world 258x603 (1644x3840); all code below reads them live.
+inline int SCREEN_W = 258;
+inline int SCREEN_H = 603;
 
 // Metaball 低分辨率标量场配置
 static constexpr int GRID_SCALE = 3;
-inline int GRID_W = SCREEN_W / GRID_SCALE; // portrait 80 / landscape 187
-inline int GRID_H = SCREEN_H / GRID_SCALE; // portrait 187 / landscape 80
+inline int GRID_W = (SCREEN_W + GRID_SCALE - 1) / GRID_SCALE; // ceil: covers all pixels
+inline int GRID_H = (SCREEN_H + GRID_SCALE - 1) / GRID_SCALE;
 
 // 骨架动力学参数
 static constexpr int SKELETON_NODE_COUNT = 5;  // 0:Head, 1:UpperBody, 2:Center, 3:LowerBody, 4:Tail
