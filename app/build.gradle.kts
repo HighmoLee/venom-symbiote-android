@@ -25,8 +25,8 @@ android {
         applicationId = "com.highmolee.venomsymbiote"
         minSdk = 29
         targetSdk = 36
-        versionCode = 7
-        versionName = "1.1.0"
+        versionCode = 8
+        versionName = "1.2.0"
 
         ndk {
             abiFilters += "arm64-v8a"

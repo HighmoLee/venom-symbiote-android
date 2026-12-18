@@ -20,6 +20,7 @@ import android.app.Activity
 import android.view.WindowManager
 import android.util.Log
 import android.view.MotionEvent
+import android.view.Surface
 import android.view.View
 import kotlin.math.hypot
 
@@ -38,7 +39,13 @@ class GameView(context: Context) : View(context), SensorEventListener {
         private const val G = 9.80665f
     }
 
-    val frameBitmap: Bitmap = Bitmap.createBitmap(FRAME_W, FRAME_H, Bitmap.Config.RGB_565)
+    var frameBitmap: Bitmap = Bitmap.createBitmap(FRAME_W, FRAME_H, Bitmap.Config.RGB_565)
+        private set
+    private var frameW = FRAME_W
+    private var frameH = FRAME_H
+    private var logicalW = LOGICAL_W
+    private var logicalH = LOGICAL_H
+    @Volatile private var displayRotation = Surface.ROTATION_0
 
     private val paint = Paint().apply {
         isAntiAlias = false
@@ -148,10 +155,44 @@ class GameView(context: Context) : View(context), SensorEventListener {
     override fun onSensorChanged(event: SensorEvent) {
         if (event.sensor.type == Sensor.TYPE_ACCELEROMETER) {
             val v = event.values
-            ax = v[0] / G
-            ay = v[1] / G
-            az = v[2] / G
+            val rx = v[0] / G
+            val ry = v[1] / G
+            val rz = v[2] / G
+            // Accelerometer axes are fixed to the natural portrait hardware.
+            // Rotate the vector into the current screen frame so world +y is
+            // always "down on the display" in landscape too.
+            when (displayRotation) {
+                Surface.ROTATION_90 -> { ax = -ry; ay = rx; az = rz }
+                Surface.ROTATION_180 -> { ax = -rx; ay = -ry; az = rz }
+                Surface.ROTATION_270 -> { ax = ry; ay = -rx; az = rz }
+                else -> { ax = rx; ay = ry; az = rz }
+            }
         }
+    }
+
+    /**
+     * Called by MainActivity on start and whenever the display rotates.
+     * The native world/framebuffer must already be switched with
+     * NativeBridge.nativeSetOrientation(landscape).
+     */
+    fun applyDisplayOrientation(landscape: Boolean, rotation: Int) {
+        displayRotation = rotation
+        val newW = if (landscape) FRAME_H else FRAME_W
+        val newH = if (landscape) FRAME_W else FRAME_H
+        logicalW = if (landscape) LOGICAL_H else LOGICAL_W
+        logicalH = if (landscape) LOGICAL_W else LOGICAL_H
+        if (newW != frameBitmap.width || newH != frameBitmap.height) {
+            val old = frameBitmap
+            frameBitmap = Bitmap.createBitmap(newW, newH, Bitmap.Config.RGB_565)
+            old.recycle()
+        }
+        frameW = newW
+        frameH = newH
+        lastNs = 0L
+        fpsWindowStart = 0L
+        frameCount = 0
+        dst.set(0, 0, width, height)
+        postInvalidateOnAnimation()
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
@@ -171,7 +212,7 @@ class GameView(context: Context) : View(context), SensorEventListener {
 
         val events = NativeBridge.nativeTick(dt, ax, ay, az)
         NativeBridge.nativeBlitFrame(frameBitmap)
-        if (dst.width() == FRAME_W && dst.height() == FRAME_H) {
+        if (dst.width() == frameW && dst.height() == frameH) {
             canvas.drawBitmap(frameBitmap, 0f, 0f, paint)
         } else {
             canvas.drawBitmap(frameBitmap, null, dst, paint)
@@ -288,8 +329,8 @@ class GameView(context: Context) : View(context), SensorEventListener {
                     return true
                 }
                 val nowUp = event.eventTime
-                val lx = event.x * LOGICAL_W / width.coerceAtLeast(1)
-                val ly = event.y * LOGICAL_H / height.coerceAtLeast(1)
+                val lx = event.x * logicalW / width.coerceAtLeast(1)
+                val ly = event.y * logicalH / height.coerceAtLeast(1)
                 if (pendingTap && nowUp - lastTapUp <= 380) {
                     tapCount++
                     lastTapUp = nowUp

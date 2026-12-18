@@ -11,6 +11,10 @@ extern "C" {
 /* Lifecycle */
 void venom_init(void);
 void venom_shutdown(void);
+/* Call with landscape=1 for the 561x240 / 3840x1644 world, 0 for portrait
+ * 240x561 / 1644x3840. Can be called before venom_init() or at runtime
+ * (reinitialises subsystems and restores saved state). */
+void venom_set_orientation(int landscape);
 
 /* Advance the simulation and render one frame into the internal native
  * framebuffer. dt seconds. accel in g (Android sensor axes, phone upright).

@@ -55,7 +55,9 @@ public:
     void triggerSpikeBurst(int count, float max_len_boost = 1.0f);
 
 private:
-    uint8_t field_buffer[GRID_W * GRID_H];
+    /* GRID_W x GRID_H swaps between 80x187 (portrait) and 187x80 (landscape);
+     * the product is the same 14960 cells, so use the fixed maximum size. */
+    uint8_t field_buffer[187 * 80];
     Droplet droplets[MAX_DROPLETS];
     SpikeEruption spikes[MAX_SPIKE_ERUPTIONS];
 

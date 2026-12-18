@@ -196,3 +196,34 @@
 - 新增权限 `ACCESS_NETWORK_STATE`（仅用于 VITAL SIGNS 显示 NET ON/OFF，普通权限无需弹窗）。
 - 真机验证（XQ-DQ72）：打开、收起、点右侧标签重开、拖动至左上、滚动到 LLM/DEBUG 区、点击 CRAWL 按钮后日志状态变为 CRAWL，均正常；
   打开调试台时实测 ~85–92 fps（游戏照常渲染）。
+
+### v1.2.0（横竖屏自动旋转适配）
+
+- 去掉 `MainActivity` 的 `android:screenOrientation="portrait"`，保留 `configChanges`
+  （不重建 Activity，由 `onConfigurationChanged` 自行处理）。
+- `config.h` 的 `SCREEN_W/H`、`GRID_W/H` 从 `constexpr` 改为 C++17 `inline int` 运行时变量：
+  竖屏 `240×561`（GRID 80×187），横屏 `561×240`（GRID 187×80）；两者 GRID 乘积同为 14960，
+  `MetaballSystem::field_buffer` 改为固定 `187*80` 大小。所有引擎代码原本就按变量循环，无需别的尺寸改动。
+- `M5Canvas::createSprite(w,h)` 现在按逻辑宽高选择设备帧缓冲：`vw>vh` → 3840×1644，
+  否则 1644×3840；缩放 `sx/sy` 同步互换（横向 ≈6.845×6.850）。`GameView` 的 `frameBitmap`、
+  `frameW/H`、`logicalW/H` 改成可随方向重建（旧的 1644×3840 Bitmap 会 recycle）。
+- `venom_set_orientation(landscape)`（JNI `nativeSetOrientation`）：方向切换时先 `writeVenomState()`
+  写入存档，设 `SCREEN_W/H`、`GRID_W/H`，重新 `init` 全部子系统并 `loadVenomState()` 还原生理/驱动/关系/记忆；
+  若尚未 `venom_init` 则只设置尺寸。`nativeInit(filesDir, landscape)` 在首次初始化时带上当前方向。
+- `DisplayGlitch::apply` 的行缓冲从 `VENOM_DEVICE_W`(1644) 扩到 3840（横屏一行有 3840 px）。
+- 传感器按 `Display.rotation` 在 `GameView.onSensorChanged` 里重映射（加速度计固定于自然竖屏坐标轴）：
+  `ROTATION_0:(x,y)`、`ROTATION_90:(-y,x)`、`ROTATION_180:(-x,-y)`、`ROTATION_270:(y,-x)`，z 不变。
+  这样世界 +y 始终是当前显示的"下"，`FluidSymbolSystem` 的气泡、`PreyBugSystem`、`SkeletonSystem`
+  的物理与 `VenomStudentNet` 的倒置判定都跟随横屏方向。
+- `ConsoleOverlay` 在旋转时由 `MainActivity` 重建（保留展开/收起状态）：横屏面板 600dp 宽、
+  94% 屏高、居中；竖屏维持 94%×74%。`GameView.onOpenConsole` 重新绑定。
+- 实机验证（XQ-DQ72，强制 `user_rotation` 1/0/3）：`onConfigurationChanged` 日志出现
+  `orientation change: landscape=true/false` 与 `orientation -> landscape: logical 561x240,
+  device 3840x1644` / `orientation -> portrait: logical 240x561, device 1644x3840`；
+  横屏截图 3840×1644 正常渲染、白描边/调试台均跟随；`acc=(-0.01,0.71,0.71) g=(0.0,3.1)`
+  对应 ROTATION_270 时重力朝屏幕下；返回竖屏后状态恢复继续运行。测试后已把系统
+  `accelerometer_rotation` 恢复为 1、`user_rotation` 恢复为 0。
+- 关于"贴边看不见"：不是画布比屏幕大。画布与窗口尺寸完全一致（1644×3840 或 3840×1644）；
+  `CreatureAI::updatePeek()` 的 `STATE_PEEK` 按设计把锚点设在屏幕边外
+  （`anchor_x=-26-peek_submerge_offset` 等，offset 0..−14），身体缩回只露眼，状态时长 9–13s 后
+  由 `decideNextState` 转入别的状态。因此属正常行为，未改动。

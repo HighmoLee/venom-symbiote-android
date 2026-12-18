@@ -68,6 +68,7 @@ static TendrilBreakthrough s_tendril;
 static BreachBehavior      s_breach_behavior;
 
 static bool s_inited = false;
+static bool s_landscape_mode = false;
 static int s_events = 0;
 static float s_fps = 30.0f;
 static uint32_t s_last_micros = 0;
@@ -313,11 +314,22 @@ void venom_push_audio(const int16_t *samples, int count)
 }
 
 /* --------------------------------- init ----------------------------------- */
-void venom_init(void)
+static void apply_screen_dims(bool landscape)
 {
-    if (s_inited) return;
-    s_canvas.createSprite(SCREEN_W, SCREEN_H);
+    if (landscape) {
+        SCREEN_W = 561;
+        SCREEN_H = 240;
+    } else {
+        SCREEN_W = 240;
+        SCREEN_H = 561;
+    }
+    GRID_W = SCREEN_W / GRID_SCALE;
+    GRID_H = SCREEN_H / GRID_SCALE;
+}
 
+static void initialize_subsystems(bool restore_saved_state)
+{
+    s_canvas.createSprite(SCREEN_W, SCREEN_H);
     s_physiology.init();
     s_relationship.init();
     s_symbols.init();
@@ -333,7 +345,7 @@ void venom_init(void)
     s_bugs.init();
     s_predator.init();
     s_llm.setTransport(g_llm_transport ? llm_transport_adapter : nullptr);
-    loadVenomState();
+    if (restore_saved_state) loadVenomState();
     s_renderer.init(&s_canvas);
 
     s_impact.init();
@@ -342,6 +354,39 @@ void venom_init(void)
     s_breach.init();
     s_tendril.init();
     s_breach_behavior.init();
+}
+
+void venom_set_orientation(int landscape)
+{
+    const bool land = landscape != 0;
+    if (!s_inited) {
+        s_landscape_mode = land;
+        apply_screen_dims(land);
+        return;
+    }
+    if (land == s_landscape_mode) return;
+
+    /* Persist the symbiote's state, rebuild the world with swapped dimensions
+     * and restore physiology/drives/relationship from the just-written blob. */
+    writeVenomState();
+    s_inited = false;
+    s_landscape_mode = land;
+    apply_screen_dims(land);
+    initialize_subsystems(true);
+    s_events = 0;
+    g_llm_force_now.store(false);
+    s_last_micros = micros();
+    s_inited = true;
+    BLOG("orientation -> %s: logical %dx%d, device %dx%d, scale %.3fx%.3f",
+         land ? "landscape" : "portrait", SCREEN_W, SCREEN_H, s_canvas.deviceWidth(),
+         s_canvas.deviceHeight(), (double)s_canvas.scaleX(), (double)s_canvas.scaleY());
+}
+
+void venom_init(void)
+{
+    if (s_inited) return;
+    apply_screen_dims(s_landscape_mode);
+    initialize_subsystems(true);
 
     s_last_micros = micros();
     s_inited = true;

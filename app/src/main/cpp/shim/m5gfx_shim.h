@@ -66,8 +66,15 @@ public:
         release();
         vw_ = w > 0 ? w : 1;
         vh_ = h > 0 ? h : 1;
-        w_ = VENOM_DEVICE_W;
-        h_ = VENOM_DEVICE_H;
+        /* 1644x3840 in portrait; when the logical world is the swapped
+         * landscape 561x240, the framebuffer is the swapped 3840x1644. */
+        if (vw_ > vh_) {
+            w_ = VENOM_DEVICE_H;
+            h_ = VENOM_DEVICE_W;
+        } else {
+            w_ = VENOM_DEVICE_W;
+            h_ = VENOM_DEVICE_H;
+        }
         sx_ = (float)w_ / (float)vw_;
         sy_ = (float)h_ / (float)vh_;
         buf_ = new (std::nothrow) uint16_t[(size_t)w_ * (size_t)h_];

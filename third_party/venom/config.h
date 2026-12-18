@@ -10,17 +10,17 @@
 //  M5StickS3 / ESP32-S3 Venom Symbiote Configuration
 // ─────────────────────────────────────────────────────────────
 
-// Android port: logical world. Keeps the upstream 240-unit width scale so all
-// tuned constants stay valid, and grows the height to match the phone's 21:9
-// portrait panel (1644x3840 -> 240x561 = 1:2.3375). The canvas shim rasterises
-// every primitive at native 1644x3840 device pixels.
-static constexpr int SCREEN_W = 240;
-static constexpr int SCREEN_H = 561;
+// Android port: logical world. Keeps the upstream 240-unit short-side scale so
+// tuned constants stay valid. Default is the portrait 21:9 world 240x561
+// (1644x3840). The bridge can swap it to landscape 561x240 (3840x1644) at
+// runtime when the phone rotates; all code below reads these variables live.
+inline int SCREEN_W = 240;
+inline int SCREEN_H = 561;
 
 // Metaball 低分辨率标量场配置
 static constexpr int GRID_SCALE = 3;
-static constexpr int GRID_W     = SCREEN_W / GRID_SCALE; // 80
-static constexpr int GRID_H     = SCREEN_H / GRID_SCALE; // 187
+inline int GRID_W = SCREEN_W / GRID_SCALE; // portrait 80 / landscape 187
+inline int GRID_H = SCREEN_H / GRID_SCALE; // portrait 187 / landscape 80
 
 // 骨架动力学参数
 static constexpr int SKELETON_NODE_COUNT = 5;  // 0:Head, 1:UpperBody, 2:Center, 3:LowerBody, 4:Tail

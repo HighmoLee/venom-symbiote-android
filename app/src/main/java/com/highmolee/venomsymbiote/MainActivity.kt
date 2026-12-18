@@ -4,9 +4,11 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
+import android.view.Surface
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
@@ -20,11 +22,19 @@ class MainActivity : Activity() {
 
     private lateinit var gameView: GameView
     private lateinit var console: ConsoleOverlay
+    private lateinit var root: FrameLayout
+    private var lastLandscape = false
+    private var lastRotation = Surface.ROTATION_0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         LlmWorker.init(applicationContext)
-        NativeBridge.nativeInit(filesDir.absolutePath)
+        val rotation = currentDisplayRotation()
+        val landscape = isLandscapeRotation(rotation) ||
+            resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        lastRotation = rotation
+        lastLandscape = landscape
+        NativeBridge.nativeInit(filesDir.absolutePath, landscape)
         // Restore the last theme picked in the debug console (default: design blue).
         val savedTheme = getSharedPreferences("venom_settings", MODE_PRIVATE).getInt("theme", 0)
         NativeBridge.nativeSetTheme(savedTheme)
@@ -32,7 +42,7 @@ class MainActivity : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         applyNativeSize()
 
-        val root = FrameLayout(this)
+        root = FrameLayout(this)
         gameView = GameView(this)
         root.addView(gameView, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
@@ -42,6 +52,7 @@ class MainActivity : Activity() {
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         gameView.onOpenConsole = { console.toggle() }
         setContentView(root)
+        gameView.applyDisplayOrientation(landscape, rotation)
         enterImmersive()
 
         startForegroundService()
@@ -53,6 +64,40 @@ class MainActivity : Activity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIntentExtras(intent)
+    }
+
+    private fun currentDisplayRotation(): Int {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            display?.rotation ?: Surface.ROTATION_0
+        } else {
+            @Suppress("DEPRECATION")
+            windowManager.defaultDisplay.rotation
+        }
+    }
+
+    private fun isLandscapeRotation(rotation: Int): Boolean {
+        return rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val rotation = currentDisplayRotation()
+        val landscape = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
+        if (landscape == lastLandscape && rotation == lastRotation) return
+        Log.i(TAG, "orientation change: landscape=$landscape rotation=$rotation")
+        NativeBridge.nativeSetOrientation(landscape)
+        lastLandscape = landscape
+        lastRotation = rotation
+        val wasOpen = console.isExpanded()
+        root.removeView(console)
+        console.dispose()
+        gameView.applyDisplayOrientation(landscape, rotation)
+        console = ConsoleOverlay(this, gameView)
+        root.addView(console, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        gameView.onOpenConsole = { console.toggle() }
+        if (wasOpen) console.show()
+        enterImmersive()
     }
 
     /** External automation hooks (adb am start --es demo crawl etc.). Harmless in normal use. */

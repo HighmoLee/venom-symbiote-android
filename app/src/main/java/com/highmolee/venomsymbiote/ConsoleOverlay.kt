@@ -74,8 +74,9 @@ class ConsoleOverlay(
     private val density = resources.displayMetrics.density
     private val screenW = resources.displayMetrics.widthPixels
     private val screenH = resources.displayMetrics.heightPixels
-    private val panelW = (screenW * 0.94f).toInt()
-    private val panelH = (screenH * 0.74f).toInt()
+    private val isLandscape = screenW > screenH
+    private val panelW = if (isLandscape) minOf(screenW, dp(600f)) else (screenW * 0.94f).toInt()
+    private val panelH = if (isLandscape) (screenH * 0.94f).toInt() else (screenH * 0.74f).toInt()
 
     private val handler = Handler(Looper.getMainLooper())
     private var refreshPosted = false
@@ -339,7 +340,7 @@ class ConsoleOverlay(
             Gravity.END or Gravity.CENTER_VERTICAL).apply { marginEnd = dp(2) })
         addView(panel, FrameLayout.LayoutParams(panelW, panelH, Gravity.TOP or Gravity.START).apply {
             leftMargin = (screenW - panelW) / 2
-            topMargin = (screenH - panelH) * 4 / 10
+            topMargin = if (isLandscape) (screenH - panelH) / 2 else (screenH - panelH) * 4 / 10
         })
 
         buildContent()
@@ -762,6 +763,8 @@ class ConsoleOverlay(
     fun toggle() {
         if (panel.visibility == View.VISIBLE) collapse() else show()
     }
+
+    fun isExpanded(): Boolean = panel.visibility == View.VISIBLE
 
     /** @return true if the back press was consumed (console was open → collapse). */
     fun handleBack(): Boolean {
