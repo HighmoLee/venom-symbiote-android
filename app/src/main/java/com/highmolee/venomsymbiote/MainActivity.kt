@@ -41,6 +41,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         alive = true
         LlmWorker.init(applicationContext)
+        PowerPolicy.init(applicationContext)
         val rotation = currentDisplayRotation()
         val vp0 = currentViewportSize()
         val landscape = vp0.first > vp0.second ||
@@ -72,6 +73,7 @@ class MainActivity : Activity() {
         gameView.onOpenConsole = { console.toggle() }
         setContentView(root)
         gameView.applyDisplayOrientation(landscape, rotation)
+        applyPowerPolicyToWindow()
         enterImmersive()
 
         startForegroundService()
@@ -212,7 +214,38 @@ class MainActivity : Activity() {
         }
         if (this::gameView.isInitialized) gameView.resumeTicking()
         if (this::console.isInitialized) syncOrientationFromDisplay()
+        applyPowerPolicyToWindow()
+        maybeStartAudio()
         suppressAutoDesktopOnLeave = false
+    }
+
+    override fun onPause() {
+        super.onPause()
+        if (this::gameView.isInitialized) gameView.pauseTicking()
+        // Desktop mode keeps the microphone for audio-reactive behaviour.
+        // Normal backgrounding (external browser/settings/screen off) releases
+        // the AudioRecord; onResume starts it again if permission remains.
+        if (!DesktopPetMode.active) {
+            try { AudioReader.stop() } catch (_: Throwable) {}
+        }
+    }
+
+    /** Called on resume and whenever the console cycles the power mode. */
+    fun applyPowerPolicyToWindow() {
+        try {
+            val lp = window.attributes
+            val preferred = PowerPolicy.preferredDisplayHz()
+            val display = getSystemService(android.hardware.display.DisplayManager::class.java)
+                ?.getDisplay(android.view.Display.DEFAULT_DISPLAY)
+            val modes = display?.supportedModes
+            val dm = resources.displayMetrics
+            val modeId = PowerPolicy.pickDisplayModeId(modes, dm.widthPixels, dm.heightPixels)
+            if (lp.preferredRefreshRate != preferred || (modeId != 0 && lp.preferredDisplayModeId != modeId)) {
+                lp.preferredRefreshRate = preferred
+                if (modeId != 0) lp.preferredDisplayModeId = modeId
+                window.attributes = lp
+            }
+        } catch (_: Throwable) {}
     }
 
     /** Called by the floating console's "桌宠形态" button. */
@@ -286,6 +319,11 @@ class MainActivity : Activity() {
         if (intent.getBooleanExtra("desktop", false)) {
             window.decorView.postDelayed({ requestDesktopPetMode() }, 450)
         }
+        if (intent.hasExtra("power")) {
+            val mode = PowerPolicy.setMode(applicationContext, intent.getIntExtra("power", PowerPolicy.current()))
+            Log.i(TAG, "power mode set to ${PowerPolicy.label(mode)} ($mode)")
+            applyPowerPolicyToWindow()
+        }
         intent.removeExtra("demo")
         intent.removeExtra("bug")
         intent.removeExtra("impact")
@@ -294,6 +332,7 @@ class MainActivity : Activity() {
         intent.removeExtra("settings")
         intent.removeExtra("console")
         intent.removeExtra("desktop")
+        intent.removeExtra("power")
     }
 
     private fun enterImmersive() {

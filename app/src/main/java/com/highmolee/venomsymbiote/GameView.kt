@@ -17,6 +17,7 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.app.Activity
+import android.view.Choreographer
 import android.view.WindowManager
 import android.util.Log
 import android.view.MotionEvent
@@ -33,8 +34,8 @@ class GameView(context: Context) : View(context), SensorEventListener {
     companion object {
         const val FRAME_W = 1644
         const val FRAME_H = 3840
-        const val LOGICAL_W = 240f
-        const val LOGICAL_H = 561f
+        const val LOGICAL_W = 258f
+        const val LOGICAL_H = 603f
         private const val TAG = "VenomGameView"
         private const val G = 9.80665f
     }
@@ -83,6 +84,26 @@ class GameView(context: Context) : View(context), SensorEventListener {
     private var dimmed = false
     private var swallowUp = false
 
+    // VSYNC-aligned frame pacer (replaces unbounded postInvalidateOnAnimation,
+    // which ran at the panel's full 120 Hz and kept a CPU core busy).
+    private val choreographer by lazy { Choreographer.getInstance() }
+    private var frameLoopRunning = false
+    private var lastTickFrameNs = 0L
+    private val frameCallback = object : Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
+            if (!frameLoopRunning) return
+            if (!DesktopPetMode.active) {
+                val targetNs = if (dimmed) PowerPolicy.GAME_DIMMED_INTERVAL_NS
+                else PowerPolicy.gameIntervalNs()
+                if (lastTickFrameNs == 0L || frameTimeNanos - lastTickFrameNs >= targetNs) {
+                    lastTickFrameNs = frameTimeNanos
+                    invalidate()
+                }
+            }
+            if (frameLoopRunning) choreographer.postFrameCallback(this)
+        }
+    }
+
     private val vibrator: Vibrator by lazy {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
@@ -123,15 +144,41 @@ class GameView(context: Context) : View(context), SensorEventListener {
         super.onAttachedToWindow()
         startSensors()
         lastNs = 0L
+        lastInteractionMs = SystemClock.uptimeMillis()
         fpsWindowStart = 0L
         frameCount = 0
-        postInvalidateOnAnimation()
+        startFrameLoop()
     }
 
     override fun onDetachedFromWindow() {
+        stopFrameLoop()
         stopSensors()
         handler.removeCallbacksAndMessages(null)
         super.onDetachedFromWindow()
+    }
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        if (visibility == View.VISIBLE) startFrameLoop() else stopFrameLoop()
+    }
+
+    private fun startFrameLoop() {
+        if (frameLoopRunning || !isAttachedToWindow || DesktopPetMode.active) return
+        frameLoopRunning = true
+        lastTickFrameNs = 0L
+        choreographer.postFrameCallback(frameCallback)
+    }
+
+    private fun stopFrameLoop() {
+        if (!frameLoopRunning) return
+        frameLoopRunning = false
+        choreographer.removeFrameCallback(frameCallback)
+    }
+
+    /** MainActivity.onPause: stop both VSYNC callbacks and the accelerometer. */
+    fun pauseTicking() {
+        stopFrameLoop()
+        stopSensors()
     }
 
     fun startSensors() {
@@ -196,7 +243,8 @@ class GameView(context: Context) : View(context), SensorEventListener {
         fpsWindowStart = 0L
         frameCount = 0
         dst.set(0, 0, width, height)
-        postInvalidateOnAnimation()
+        lastTickFrameNs = 0L
+        startFrameLoop()
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
@@ -228,8 +276,9 @@ class GameView(context: Context) : View(context), SensorEventListener {
         if (events != 0) handleEvents(events)
 
         // OLED protection: after 30 s without touch, dim the panel; first touch only wakes it.
-        if (!dimmed && SystemClock.uptimeMillis() - lastInteractionMs > 30_000L) {
+        if (!dimmed && SystemClock.uptimeMillis() - lastInteractionMs > PowerPolicy.GAME_DIM_AFTER_MS) {
             dimmed = true
+            lastTickFrameNs = 0L
             setPanelBrightness(0.12f)
         }
 
@@ -241,16 +290,18 @@ class GameView(context: Context) : View(context), SensorEventListener {
             frameCount = 0
             fpsWindowStart = now
         }
-        postInvalidateOnAnimation()
     }
 
     /** Restart the redraw loop after returning from desktop-pet mode/paused state. */
     fun resumeTicking() {
-        if (!isAttachedToWindow) return
+        if (!isAttachedToWindow || DesktopPetMode.active) return
+        startSensors()
         lastNs = 0L
+        lastInteractionMs = SystemClock.uptimeMillis()
         fpsWindowStart = 0L
         frameCount = 0
-        postInvalidateOnAnimation()
+        lastTickFrameNs = 0L
+        startFrameLoop()
     }
 
     private fun handleEvents(events: Int) {
@@ -295,8 +346,10 @@ class GameView(context: Context) : View(context), SensorEventListener {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 lastInteractionMs = SystemClock.uptimeMillis()
+                lastTickFrameNs = 0L
                 if (dimmed) {
                     dimmed = false
+                    lastTickFrameNs = 0L
                     swallowUp = true
                     setPanelBrightness(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE)
                     return true

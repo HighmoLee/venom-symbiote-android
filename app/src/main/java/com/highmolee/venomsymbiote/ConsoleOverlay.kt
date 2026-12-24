@@ -98,6 +98,7 @@ class ConsoleOverlay(
     private lateinit var chipTheme: TextView
     private lateinit var statusView: TextView
     private lateinit var micButton: Button
+    private lateinit var powerButton: Button
 
     private lateinit var urlEdit: EditText
     private lateinit var keyEdit: EditText
@@ -432,6 +433,17 @@ class ConsoleOverlay(
             ), cols = 3, neon = false)
         }
 
+        // ============================ SYMBOL / 符号 ===============================
+        addSection("SYMBOL / 符号喷射（原版 13 种）") { sec ->
+            sec.addView(label("与上游 FluidSymbolSystem::trigger 的全部类型一一对应；原版串口 symbol <type> 可用的这里都有。", 10f))
+            addGrid(sec, SymbolCatalog.ALL.map { spec ->
+                spec.label to {
+                    NativeBridge.nativeEmitSymbol(spec.type)
+                    toast("喷出 ${spec.label}（${spec.type}）· 原版触发：${spec.note}")
+                }
+            }, cols = 3, neon = true)
+        }
+
         // ================================= LLM ====================================
         addSection("LLM / 母星共鸣") { sec ->
             buildLlmSection(sec)
@@ -442,14 +454,19 @@ class ConsoleOverlay(
             addGrid(sec, listOf(
                 "切换 HUD·修复" to { NativeBridge.nativeToggleHudRepair(); toast("HUD → ${NativeBridge.nativeHudMode()} · 屏幕已修复") },
                 "换主题 →" to { NativeBridge.nativeNextTheme(); toast("主题：${THEME_NAMES.getOrElse(NativeBridge.nativeTheme()) { "?" }}") },
-                "吐爱心 ♥" to { NativeBridge.nativeEmitSymbol("heart") },
-                "吐问号 ?" to { NativeBridge.nativeEmitSymbol("question") },
-                "吐音符 ♪" to { NativeBridge.nativeEmitSymbol("music") },
-                "吐晕圈" to { NativeBridge.nativeEmitSymbol("dizzy") },
                 "撞击测试" to { NativeBridge.nativeTriggerImpactTest(); toast("已触发撞击物理") },
                 "问模型一次" to { NativeBridge.nativeLlmRequestNow(); toast("已请求母星共鸣") },
                 "桌宠形态 →" to { (activity as? MainActivity)?.requestDesktopPetMode() },
             ), cols = 3, neon = false)
+            powerButton = makeButton("性能：…", neon = false, textSp = 11.5f) {
+                PowerPolicy.cycle(activity)
+                (activity as? MainActivity)?.applyPowerPolicyToWindow()
+                refreshStatus()
+                Toast.makeText(activity, "性能模式：${PowerPolicy.label()}（游戏/桌宠帧率已更新）", Toast.LENGTH_SHORT).show()
+            }
+            sec.addView(powerButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(6)
+            })
             micButton = makeButton("麦克风：…", neon = false, textSp = 11.5f) { toggleMic() }
             sec.addView(micButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = dp(6)
@@ -742,6 +759,9 @@ class ConsoleOverlay(
             }
             if (this::micButton.isInitialized) {
                 micButton.text = "麦克风：${if (AudioReader.isRunning) "开（点击关闭）" else "关（点击开启）"}"
+            }
+            if (this::powerButton.isInitialized) {
+                powerButton.text = "性能：${PowerPolicy.label()}（点击切换 省电→均衡→性能）"
             }
         } catch (t: Throwable) {
             if (this::statusView.isInitialized) statusView.text = "状态读取失败：${t.message}"

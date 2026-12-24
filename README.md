@@ -18,7 +18,7 @@
 >
 > 喜欢它请先给原项目点 Star：<https://github.com/nongxl/venom_esp32>。
 
-**当前版本：v1.5.2（versionCode 15）** — 最新 APK 与版本说明见 [GitHub Releases](https://github.com/HighmoLee/venom-symbiote-android/releases)。
+**当前版本：v1.6.0（versionCode 16）** — 最新 APK 与版本说明见 [GitHub Releases](https://github.com/HighmoLee/venom-symbiote-android/releases)。
 
 | 悬挂 SWING + HUD / 意识心流 | 爬行 CRAWL |
 |---|---|
@@ -41,6 +41,8 @@
 - **Android 化**：沉浸式全屏、`FLAG_KEEP_SCREEN_ON`、前台服务常驻通知、30 秒无操作自动降亮 + 首次触摸只唤醒、应用内 **CRT 绿半透明悬浮调试台** 替代 `WebConfigPortal`（可拖动、可贴边收起、点面板外收起、更通透更小）。
 - **通用视口适配（v1.4.0 起）**：不再写死 1644×3840。逻辑世界短边固定 **258** 单位（初版 240，本体/触手/眼睛等约缩小 7.5%），长边按设备宽高比推导并对齐 GRID；帧缓冲用实际设备分辨率（超过约 6.5M 像素自动等比封顶，View 再放大）。启动、旋转、分辨率变化时 `nativeInit(filesDir,w,h)` / `nativeSetViewport(w,h)` 重建世界并恢复状态。真机验证：X1V 1644×3840→258×603；RedMagic 12 Pro+ 1216×2688→258×570。传感器仍按屏幕旋转角重映射，符号气泡/重力/身体行为以当前屏幕下为准；调试台随方向重排。
 - **桌宠形态（Plan A，v1.3.0 起、v1.5.0 完善）**：全屏真透明 `TYPE_APPLICATION_OVERLAY` 显示层 + 跟随身体剪影的透明触摸小窗。按 Home 或系统返回键离开主界面会自动进入桌宠（也保留调试台「桌宠形态 →」入口）；毒液继续在桌面/其他应用上方漫游；**只有点击本体（真实剪影命中）才互动**，支持单击/双击/三击；触摸小窗外照常穿透。需要 `SYSTEM_ALERT_WINDOW` 特殊权限。通知栏提供「返回应用」「关闭桌宠」两个动作。
+- **完整符号集（v1.6.0）**：调试台新增独立的 **SYMBOL / 符号喷射（原版 13 种）** 分区，覆盖上游 `FluidSymbolSystem::trigger` 的全部类型：`help` `no` `heart` `o` `question` `eye` `splash` `warning` `bite` `zz` `dizzy` `music` `music_double`（此前只有爱心/问号/单音符/晕圈 4 种）。
+- **功耗优化（v1.6.0）**：新增 `PowerPolicy` 帧率/刷新率/省电模式；默认「均衡 60」将游戏从每 VSYNC 重绘（X1V 约 80–120fps）限制到 60fps 并请求 60Hz 面板（Activity 实测生效），30 秒无触摸降亮后降到 30fps；桌宠 20 秒无触摸自动降到 30fps。原生全屏清屏由 32 位拷贝优化为 64 位 pattern store（约 6.8→2.0ms/帧），总 native tick 约 7.5→4.4ms。调试台可切「省电 30 / 均衡 60 / 性能最高」。
 
 ## 与上游的关系 / 移植范围
 
@@ -53,7 +55,9 @@
 | 设置 | `ConfigManager` + `WebConfigPortal`（53 KB 网页配网） | **未移植**；用游戏内半透明悬浮调试台替代（参考 ESP-Mosaico 网页调试台的 CRT 绿配色与分区布局） |
 | LLM 传输 | WiFi + HTTPS + FreeRTOS 任务 | 注入式传输：C++ 组装请求 → JNI 回调 Kotlin → 后台线程 HTTPS → JNI 回填 |
 | 存档 | `Preferences` 命名空间 `venom_state` / key `blob` | 同名同布局的 `SavedVenomState` 结构体 → `filesDir/venom_state.bin` |
-| 主循环 | Arduino `loop()` + `delay(2)` | 游戏内：Kotlin `View.onDraw` + `postInvalidateOnAnimation()`，实测约 60–120 fps（随屏幕刷新档位/负载）；桌宠：`Choreographer.FrameCallback` VSYNC 对齐（120Hz 隔帧、60Hz 每帧，约 60 fps） |
+| 主循环 | Arduino `loop()` + `delay(2)` | 游戏内：`Choreographer.FrameCallback` 按 `PowerPolicy` 定速（默认 60fps）→ `View.onDraw` native tick；桌宠：独立 `Choreographer.FrameCallback`（默认 60fps，空闲 30fps） |
+
+> **上游同步状态（2026-12-24）**：检查 `nongxl/venom_esp32` 的 `git ls-remote` 与 GitHub API，`main` 仍为基线 **`126445dc`**，自 2026-12-16 后没有新提交、分支、tag、Release、PR 或 Issue；因此本版本没有需要合并的上游变更，`third_party/venom` 基线与上游一致。
 
 ### 引擎文件（`third_party/venom/`）
 
@@ -142,14 +146,27 @@ keyPassword=***
 - **VITAL SIGNS / 生命体征**：状态+实时 fps、麦克风 dB、LLM 状态、网络在线/离线、当前主题徽章；下方显示能量、睡眠、小模型情绪/欲望/行为、当前模型、LLM 最近一次请求结果、最新心声。
 - **BEHAVIOUR / 行为注入**：12 个上游演示动作按钮 — 潜行 CRAWL / 蠕动 CREEP / 荡摆 SWING / 玩球 BALL / 窥视 PEEK / 休眠 SLEEP / 弹跳 BOUNCE / 翻滚 ROLL / 倒挂 BAT / 捕尘 DUST / 激怒 IRRITATE / 触碰应激 STIM；「喂一条心声」输入框 → 注入渲染器意识心流。
 - **HUNT / 捕食**：投放虫子、长舌 TONGUE、触手 TENTACLE、粘液 MUCUS（forceHunt 直接指定捕食动作）。
+- **SYMBOL / 符号喷射（原版 13 种，v1.6.0）**：与上游 `FluidSymbolSystem::trigger` 的全部分支一一对应，按钮文字带原版触发条件提示；点击后在头顶喷出对应液态符号。覆盖：叹号 `help`、拒止叉 `no`、爱心 `heart`、水墨圆环 `o`、好奇问号 `question`、观察之眼 `eye`、泼墨图腾 `splash`、放射警示 `warning`、剧毒咬痕 `bite`、睡眠 `zz`、晕圈 `dizzy`、单音符 `music`、双音符 `music_double`（原版主循环/ExpressionLayer/AI 随机可触发的全部 13 种；原版串口 `symbol <type>` 的别名如 `! ? ♥ ♫ song` 也由同一 `trigger()` 支持）。
 - **LLM / 母星共鸣**：与旧设置页相同的配置项，全部搬进悬浮窗 — OpenAI 兼容 URL、API Key、模型名、启用开关、智谱 GLM / **DeepSeek** / 自定义预设、`deepseek-chat` / `deepseek-reasoner` 快捷选择、「保存设置」、「申请 DeepSeek Key ↗」链接。
   - 默认配置仍是上游内置的智谱 `https://open.bigmodel.cn/api/paas/v4/chat/completions` / `GLM-4.7-Flash`；请求 JSON 的 `model` 字段会被替换为你选的模型名；预设保存到 `venom_settings` 的 `llm_provider`。
   - 每次请求节流与上游一致：普通 ≥20 分钟，强制事件 ≥10 分钟；清醒每 30 分钟 / 睡眠每 45 分钟检查一次；首次有传输时约开机 20 秒提前拉一次（方便观察）。
-- **DEBUG / 调试**：切换 HUD·修复屏幕、换主题、吐爱心 / 问号 / 音符 / 晕圈符号、撞击测试、问模型一次（强制立刻发起 LLM 请求并绕过节流）、麦克风开关、**主题快捷切换（设计蓝 / 纯黑 / 暗灰 / 霓虹紫，会保存到 prefs）**。
+- **DEBUG / 调试**：切换 HUD·修复屏幕、换主题、撞击测试、问模型一次（强制立刻发起 LLM 请求并绕过节流）、桌宠形态入口、**性能模式按钮（省电 30 / 均衡 60 / 性能最高）**、麦克风开关、**主题快捷切换（设计蓝 / 纯黑 / 暗灰 / 霓虹紫，会保存到 prefs）**。
 - 所有设置都在 `venom_settings` 中，API Key 明文存在应用私有 SharedPreferences，不上传到除你填的 URL 以外的任何地方；应用没有统计/遥测。
 - **v1.5.1 外观**：面板更通透（面板 α176 + section α22，整体约 72% 不透明，比原来约 95% 更能透出后方毒液/壁纸），尺寸收小为横屏 550dp 宽×90% 高、竖屏 90%×70%。
 - **v1.5.2 图标修复（OPPO ColorOS 等单色/主题图标）**：之前 `<monochrome>` 误用了 24dp 的通知小图标，ColorOS 单色图标模式把它放大裁切后变成奇怪色块；新增正确的 108dp `ic_launcher_monochrome` 自适应层（与前景同画布/同位置/同大小），并把 manifest 加上 `roundIcon`。已在 OPPO Find N2（PGU110，Android 16）主题图标模式下验证恢复正常毒液剪影。
 - **RedMagic 12 Pro+ 真机验证（v1.5.2）**：`initial viewport 1216x2688 rotation=0` → `logical 258x570, device 1216x2688, scale 4.713x4.716`，游戏内 fps≈120；强制旋转到横屏后 `viewport change: 2688x1216 landscape=true` → `logical 570x258, device 2688x1216, exportStep=2`，画面/调试台正常；按 Home 自动进入桌宠并显示正确像素图标。测试后 `accelerometer_rotation=1 / user_rotation=0` 已恢复。
+
+### 功耗与性能模式（v1.6.0）
+
+- `PowerPolicy` 是全应用唯一的帧率/刷新率/省电策略来源，保存在 `venom_settings` 的 `power_mode`：
+  - **均衡 60（默认）**：游戏 60fps、桌宠 60fps；Activity 通过 `preferredRefreshRate` + `preferredDisplayModeId` 请求 **60Hz 面板模式**（X1V 实测进程内 `peak-refresh-rate 60.00 Hz`，原来 120Hz）；游戏 30 秒无触摸降亮后 30fps（首次触摸唤醒后恢复 60fps）；桌宠 20 秒无触摸自动 30fps，下一次触摸立即恢复 60fps。桌宠 overlay 也在 API35+ 调用 `View.setRequestedFrameRate` 请求 60Hz，但 launcher/系统触摸 boost 仍可能把面板峰值拉回 120Hz（X1V 实测出现过），overlay 的刷新率请求不保证强制生效。
+  - **省电 30**：游戏/桌宠上限 30fps（桌宠空闲 20fps）；同样请求 60Hz 面板（最低可用刷新）。
+  - **性能最高**：不封顶，跟随 VSYNC（X1V 120Hz 档实测 ~112fps）；桌宠空闲也保持 60fps。
+- 切换方式：调试台 DEBUG →「性能：…（点击切换 省电→均衡→性能）」；或 `adb shell am start -n com.highmolee.venomsymbiote/.MainActivity --ei power 0|1|2`。切换立即生效并持久化。
+- **帧调度结构**：`GameView` 从 `postInvalidateOnAnimation()`（每 VSYNC 重绘）改为 `Choreographer.FrameCallback` + 目标帧间隔；`MainActivity.onPause` 停止 GameView 的 VSYNC 回调和加速度计，`onResume` 恢复；普通后台/外部页面暂停麦克风，进入桌宠时保留麦克风供音频反应。桌宠仍由自己的 `Choreographer` 循环驱动，使用按模式计算的阈值。
+- **原生每帧优化**：`M5Canvas` 清屏从逐 32-bit `memcpy` 改为对齐的 64-bit pattern store（纯黑主题直接 `memset`），X1V 实测 `Renderer::render` 的 clear 约 **6.78ms → 2.01–2.19ms**，整个 native `venom_tick` 约 **7.5–8.0ms → 4.2–4.4ms**（同一台 X1V、60fps 档）；`GameView` 的 `RenderThread` 仍占一部分 GPU 上传，主要靠帧率与 60Hz 面板策略降低。
+- **结构整理**：新增 `PowerPolicy.kt`（帧率/刷新率/模式持久化）、`SymbolCatalog.kt`（13 种符号单一来源）；Android 生命周期集中处理 `pauseTicking/resumeTicking`；调试台符号区独立成节，性能按钮与主题/麦克风按钮复用同一状态刷新。
+- 说明：真机 `Scene` 的瓦数还包括屏幕亮度/刷新率、系统负载等，开发者环境无法直接读 Scene 数据；本项目记录的是可复现的帧率、面板刷新率、native tick 时间。默认模式的目标是「日常 60fps + 60Hz + 空闲降帧/降亮」，需要极限续航可手动切省电 30。
 
 ### 桌宠形态（Plan A）
 
@@ -178,6 +195,7 @@ adb shell am start -n com.highmolee.venomsymbiote/.MainActivity --ez settings tr
 adb shell am start -n com.highmolee.venomsymbiote/.MainActivity --ez console true
 adb shell am start -n com.highmolee.venomsymbiote/.MainActivity --ez impact true
 adb shell am start -n com.highmolee.venomsymbiote/.MainActivity --ei theme 1
+adb shell am start -n com.highmolee.venomsymbiote/.MainActivity --ei power 1   # 0=省电30, 1=均衡60, 2=性能最高
 adb shell am start -n com.highmolee.venomsymbiote/.MainActivity --ez desktop true
 adb shell am start -n com.highmolee.venomsymbiote/.MainActivity --ez demo crawl --ez desktop true
 adb shell am start -n com.highmolee.venomsymbiote/.MainActivity --ez bug true --ez desktop true
@@ -200,6 +218,8 @@ app/
     VenomService.kt       # 前台常驻通知服务
     ConsoleOverlay.kt     # CRT 绿半透明悬浮调试台（拖动 / 贴边 / 全部分区）
     DesktopPetMode.kt     # 桌宠 overlay 显示层 + 触摸小窗 + Choreographer 循环
+    PowerPolicy.kt        # 帧率/刷新率/省电模式统一策略（power_mode 持久化）
+    SymbolCatalog.kt      # 上游 13 种 FluidSymbolSystem 符号目录
   src/main/cpp/
     CMakeLists.txt        # NDK 构建（arm64-v8a，c++_static）
     venom_bridge.h/.cpp   # Android host harness（对应上游 main.cpp 的 update/draw 顺序）
@@ -217,7 +237,7 @@ dist/                     # 预编译已签名 release APK
 1. **通用视口已在两台真机验证**：Xperia 1 V（1644×3840）与 RedMagic 12 Pro+（1216×2688）都验证了竖/横屏视口、旋转与桌宠；OPPO Find N2（1920×1792，折叠屏）验证了 ColorOS 主题图标兼容，但未做长时间性能/桌宠验证。不同 SoC 性能不同，帧率可能低于测试机；某些机型可能对 overlay/后台服务/传感器/GMS 有厂商限制。若物理屏特别宽/高，帧缓冲会按 6.5M 像素封顶后由 View 等比放大。
 2. 上游的新系统阈值（裂纹/破洞/花屏/触手）是按 240×135 量纲调的，本移植只做了坐标居中与缩放适配，**没有逐项重新标定**；个别触发频率/视觉尺寸与上游实机可能不同。
 3. 身体/触手边缘仍是上游的格点 metaball 渲染（原生像素光栅化的实心块状）；HUD/中文为 5×7 与 12×12 点阵字体（非矢量/抗锯齿字体）。
-4. 小模型推理、per-frame CPU 光栅化：RedMagic 12 Pro+ 实测约 120 fps；X1V 在 120Hz 档曾实测约 94–120 fps，本次 v1.5.2 回归时系统处于约 60Hz 档、游戏内约 64 fps；低端机/持续高负载发热未测。
+4. 性能：v1.5.2 在 RedMagic 12 Pro+ 实测约 120fps（默认以前不封顶）；X1V 120Hz 档曾约 80–120fps。v1.6.0 默认「均衡 60」把 X1V 稳定到 60fps 并请求 60Hz 面板，v1.6.0 实测「性能最高」X1V 约 112fps、「省电 30」约 30fps；原生 tick 从 7.5–8.0ms 降到 4.2–4.4ms。低端机/持续高负载发热未测。
 5. 上游的 `WebConfigPortal`（网页配网、Web 控制台、串口命令、截图串口）未移植；对应功能由悬浮调试台/Intent extra 取代。
 6. `sendScreenshotSerial()`、串口调试命令、`M5.Speaker`（上游 setup 只设了音量，没有实际播放逻辑）等硬件专属路径不参与编译或为空实现。
 7. 麦克风 8 kHz 采集在测试机上由 AudioRecord 直接支持；若设备不支持会自动回退到 48 kHz 并 6:1 下采样（已有代码路径，但非测试机未验证）。
@@ -235,4 +255,4 @@ dist/                     # 预编译已签名 release APK
 
 ## English summary
 
-An Android port of [nongxl/venom_esp32](https://github.com/nongxl/venom_esp32) at commit `126445dc` (MIT). NDK C++ engine + Kotlin shell + JNI. The engine derives a generic viewport: a 258-unit logical short side (7.5% smaller symbiote than the first port) and an aspect-derived long side, rendered directly into a device-resolution RGB565 framebuffer (capped around 6.5M pixels; ARGB desktop export step adapts per device). Includes auto-rotation, touch gestures, accelerometer, microphone DSP, vibration, persistence, foreground service, a translucent draggable CRT debug console (collapses when tapping outside or pressing Back), adaptive desktop-pet overlay mode (enters automatically on Home/Back, with notification actions "Return to app" and "Close desktop pet"), and the upstream "Mother Planet" LLM protocol. Current release: v1.5.2 (versionCode 15). Validated on a Sony Xperia 1 V (1644×3840), a RedMagic 12 Pro+ (1216×2688) and OPPO Find N2 (ColorOS themed icon compatibility); the proper 108dp monochrome adaptive layer avoids ColorOS icon artifacts. Generated with AI assistance; verified on real hardware by the publisher. Code and signed APK are in this repository; see [Releases](https://github.com/HighmoLee/venom-symbiote-android/releases) for the built APK.
+An Android port of [nongxl/venom_esp32](https://github.com/nongxl/venom_esp32) at commit `126445dc` (MIT). NDK C++ engine + Kotlin shell + JNI. The engine derives a generic viewport: a 258-unit logical short side (7.5% smaller symbiote than the first port) and an aspect-derived long side, rendered directly into a device-resolution RGB565 framebuffer (capped around 6.5M pixels; ARGB desktop export step adapts per device). Includes auto-rotation, touch gestures, accelerometer, microphone DSP, vibration, persistence, foreground service, a translucent draggable CRT debug console (collapses when tapping outside or pressing Back), a complete 13-symbol debug palette matching every upstream `FluidSymbolSystem::trigger` branch, adaptive desktop-pet overlay mode (enters automatically on Home/Back, with notification actions "Return to app" and "Close desktop pet"), and the upstream "Mother Planet" LLM protocol. Current release: v1.6.0 (versionCode 16). Validated on a Sony Xperia 1 V (1644×3840), a RedMagic 12 Pro+ (1216×2688) and OPPO Find N2 (ColorOS themed icon compatibility); the proper 108dp monochrome adaptive layer avoids ColorOS icon artifacts. v1.6.0 adds `PowerPolicy`: default balanced 60fps + 60Hz panel preference, 30fps after OLED dim or desktop 20s idle, selectable power modes (saver 30 / balanced 60 / performance max) and a 64-bit pattern-store framebuffer clear (native tick ~7.5–8.0ms → ~4.2–4.4ms on X1V). Upstream main was still at the same baseline on 2026-12-24, so no upstream merge was needed. Generated with AI assistance; verified on real hardware by the publisher. Code and signed APK are in this repository; see [Releases](https://github.com/HighmoLee/venom-symbiote-android/releases) for the built APK.

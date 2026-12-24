@@ -449,7 +449,6 @@ int venom_tick(float dt_in, float ax, float ay, float az)
     if (dt > 0.1f) dt = 0.1f;
     if (dt < 0.001f) dt = 0.001f;
     s_fps = s_fps * 0.9f + (1.0f / dt) * 0.1f;
-
     const unsigned long now_ms = millis();
 
     /* 1. IMU low-pass, dead zone and upside-down detection (upstream main). */
@@ -877,6 +876,7 @@ void venom_emit_symbol(const char *type)
     float tx = std::max(45.0f, std::min((float)SCREEN_W - 45.0f, hx));
     float ty = std::max(45.0f, std::min((float)SCREEN_H - 45.0f, hy - 50.0f));
     s_symbols.trigger(String(type), tx, ty, hx, hy);
+    BLOG("emit symbol type=%s at=(%.1f,%.1f)", type, tx, ty);
     s_skeleton.triggerLocalBleb(0, 1.4f);
     ev(VENOM_EV_NOTE);
 }

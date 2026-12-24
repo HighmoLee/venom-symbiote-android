@@ -108,6 +108,7 @@ object DesktopPetMode {
         private var displayRotation = Surface.ROTATION_0
         private var running = false
         private var lastNs = 0L
+        private var lastInteractionMs = 0L
         private val bbox = IntArray(4)
         private var touchWindowVisible = false
         private val touchBaseFlags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
@@ -140,7 +141,10 @@ object DesktopPetMode {
         private val frameCallback = object : Choreographer.FrameCallback {
             override fun doFrame(frameTimeNanos: Long) {
                 if (!running) return
-                if (lastTickFrameNs == 0L || frameTimeNanos - lastTickFrameNs >= 12_000_000L) {
+                val idle = SystemClock.uptimeMillis() - lastInteractionMs >= PowerPolicy.DESKTOP_IDLE_AFTER_MS
+                val targetNs = if (idle) PowerPolicy.desktopIdleIntervalNs()
+                else PowerPolicy.desktopIntervalNs()
+                if (lastTickFrameNs == 0L || frameTimeNanos - lastTickFrameNs >= targetNs) {
                     lastTickFrameNs = frameTimeNanos
                     tick()
                 }
@@ -184,6 +188,10 @@ object DesktopPetMode {
             lp.x = 0
             lp.y = 0
             lp.alpha = 1.0f
+            lp.preferredRefreshRate = PowerPolicy.preferredDisplayHz()
+            val modeId = PowerPolicy.pickDisplayModeId(
+                displayManager.getDisplay(Display.DEFAULT_DISPLAY)?.supportedModes, w, h)
+            if (modeId != 0) lp.preferredDisplayModeId = modeId
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
             }
@@ -200,11 +208,16 @@ object DesktopPetMode {
             lp.x = 0
             lp.y = 0
             lp.alpha = 1.0f
+            lp.preferredRefreshRate = PowerPolicy.preferredDisplayHz()
+            val modeId = PowerPolicy.pickDisplayModeId(
+                displayManager.getDisplay(Display.DEFAULT_DISPLAY)?.supportedModes, screenW, screenH)
+            if (modeId != 0) lp.preferredDisplayModeId = modeId
             lp.setTitle("VenomDesktopTouch")
             return lp
         }
 
         fun start(): Boolean {
+            PowerPolicy.init(context.applicationContext)
             val dm = context.resources.displayMetrics
             screenW = dm.widthPixels
             screenH = dm.heightPixels
@@ -223,7 +236,9 @@ object DesktopPetMode {
             wm.addView(dv, dlp)
             drawView = dv
             drawLp = dlp
-            val tv = DesktopTouchView(context, handler) { rawX, rawY -> hitTestScreen(rawX, rawY) }
+            val tv = DesktopTouchView(context, handler,
+                { rawX, rawY -> hitTestScreen(rawX, rawY) },
+                { lastInteractionMs = SystemClock.uptimeMillis() })
             val tlp = makeTouchParams()
             try {
                 wm.addView(tv, tlp)
@@ -234,11 +249,18 @@ object DesktopPetMode {
             }
             touchView = tv
             touchLp = tlp
+            if (Build.VERSION.SDK_INT >= 35) {
+                try {
+                    dv.setRequestedFrameRate(PowerPolicy.preferredDisplayHz())
+                    tv.setRequestedFrameRate(PowerPolicy.preferredDisplayHz())
+                } catch (_: Throwable) {}
+            }
             val acc = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
             if (acc != null) sm.registerListener(sensorListener, acc, SensorManager.SENSOR_DELAY_GAME)
             running = true
             lastNs = 0L
             lastTickFrameNs = 0L
+            lastInteractionMs = SystemClock.uptimeMillis()
             choreographer.postFrameCallback(frameCallback)
             return true
         }
@@ -396,6 +418,7 @@ object DesktopPetMode {
         context: Context,
         private val handler: Handler,
         private val hitTest: (Float, Float) -> Boolean,
+        private val onInteraction: () -> Unit,
     ) : View(context) {
         private var tapCount = 0
         private var lastTapUp = 0L
@@ -425,6 +448,7 @@ object DesktopPetMode {
         }
 
         override fun onTouchEvent(event: MotionEvent): Boolean {
+            onInteraction()
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downHit = hitTest(event.rawX, event.rawY)

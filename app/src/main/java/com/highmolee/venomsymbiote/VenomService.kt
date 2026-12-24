@@ -21,6 +21,7 @@ class VenomService : Service() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        PowerPolicy.init(applicationContext)
         val nm = getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val ch = NotificationChannel(CHANNEL_ID, "共生体运行状态", NotificationManager.IMPORTANCE_LOW)

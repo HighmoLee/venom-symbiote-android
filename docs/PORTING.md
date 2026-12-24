@@ -3,8 +3,8 @@
 基线：`nongxl/venom_esp32` @ `126445dc1a830a7db8bfd04a756f6188a5697a32`（2026-12-16）。
 本文件记录与上游的差异、设计取舍、验证证据与已知问题，方便后续维护/升级上游。
 
-> **当前发布：v1.5.2 / versionCode 15**。功能与安装说明见 [README](../README.md)；
-> 本文 §8 末尾是 v1.5.2 的真机验证记录（X1V、RedMagic 12 Pro+、OPPO Find N2 主题图标）。
+> **当前发布：v1.6.0 / versionCode 16**。功能与安装说明见 [README](../README.md)；
+> 本文 §8 末尾是 v1.6.0 的符号全集、功耗优化和真机验证记录（v1.5.2 的三机验证记录紧邻其前）。
 
 ## 1. 目标设备与验证范围（v1.5.2）
 
@@ -142,6 +142,8 @@ X1V=3、RedMagic 12 Pro+ 1216×2688=2、低分辨率=1。启动/旋转/尺寸变
 - 可把 `venom_push_audio` 的 `g_audio_bands` 也暴露给设置页做可视化（目前只显示 dB）。
 - 可选交互增强（未做，等需求决定）：调试台透明度/尺寸做成可调设置；离开自动桌宠开关（当前默认开启）；最近任务划掉 App 的行为；
   通知增加「彻底退出」动作。当前主题已保存到 `venom_settings`，重启保留。
+- 功耗方面已做 v1.6.0 的帧率/刷新率/清屏优化；后续仍可探索：把游戏 Bitmap 上传/合成改为 SurfaceView/硬缓冲来降低 RenderThread 占用、
+  桌面 overlay 的变化区域脏矩形更新、或提供「画质（渲染分辨率）档位」。
 - 上游 `WebConfigPortal`、串口命令、`sendScreenshotSerial`、`M5.Speaker` 等硬件专属路径未移植/为空实现（见 README 已知限制 5/6）。
 
 ## 8. 更新日志
@@ -446,3 +448,61 @@ X1V=3、RedMagic 12 Pro+ 1216×2688=2、低分辨率=1。启动/旋转/尺寸变
   `com.zte.mifavor.launcher/...QuickstepLauncher`；`VenomDesktopDraw/Touch` 窗口存在；桌面截图显示正确像素图标、
   桌宠本体叠在壁纸上、Toast「桌宠形态已开启」正常。打开 MainActivity 返回后 `desktop pet mode exited`、overlay mentions=0。
 - 该机有系统游戏助手悬浮球（位于屏幕右侧），属于系统自己的 UI，与本应用 overlay 无关。
+
+### v1.6.0（上游复查 + 符号全集 + 功耗/结构优化）
+
+#### 上游复查（2026-12-24）
+
+- `git ls-remote https://github.com/nongxl/venom_esp32.git`：`HEAD` 与 `refs/heads/main` 都是
+  `126445dc1a830a7db8bfd04a756f6188a5697a32`；GitHub API 显示自 2026-12-16 后无新提交，
+  branches 仅 main，无 tags / releases / opens PR / issues。**上游 main 仍等于我们的基线，没有可合并的新变更**，
+  因此本版没有改动 `third_party/venom` 的基线代码（只有后续说明的 Android 侧性能实现）。
+
+#### 调试台符号全集（13/13）
+
+- 审计上游 `src/FluidSymbolSystem.cpp::trigger()`：13 个分支分别映射到
+  `help(!/exclamation), no(stop/x), heart(love), o(yes/agree), question, eye(watch), splash(doodle),
+  warning, bite(teeth/jaw), zz(sleep/zzz), dizzy(spiral/coil/swirl), music(note), music_double(song/dance)`；
+  ExpressionLayer/CreatureAI/main.cpp 实际会触发其中全部类型（含随机 `music_double`）。
+- v1.5.2 调试台只有 `heart/question/music/dizzy` 4 个。v1.6.0 新增 `SymbolCatalog.kt` 作为单一来源，
+  在 `ConsoleOverlay` 增加独立的 `SYMBOL / 符号喷射（原版 13 种）` 分区，并加回原生 `emit symbol type=...` 日志。
+- X1V 实测：自动定位并依次点击 13 个按钮，logcat 依次得到
+  `help, no, heart, o, question, eye, splash, warning, bite, zz, dizzy, music, music_double`（count=13）全部触发；
+  截图可见 13 个按钮 + 原版触发条件提示。
+
+#### 功耗与结构
+
+- 新增 `PowerPolicy.kt`：`power_mode` 保存于 `venom_settings`；三档（0=省电30，1=均衡60，2=性能最高）。
+  - 游戏间隔：30fps / 60fps（阈值 15ms）/ 跟随每 VSYNC（阈值 8ms，X1V 120Hz≈120fps）。
+  - 游戏 30s 无触摸降亮后固定 30fps（`GAME_DIMMED_INTERVAL_NS=33ms`）。
+  - 桌面：均衡/省电上限 30fps 或 60fps，空闲（`DESKTOP_IDLE_AFTER_MS=20s`）降为 30/20fps；性能档桌面空闲仍 60fps；下次触摸立刻恢复活动帧率。
+- 窗口刷新率：均衡/省电请求 60Hz 面板（`preferredRefreshRate` + `preferredDisplayModeId` 选择同分辨率最近模式），性能档请求 120Hz。
+  X1V 支持 mode3=1644×3840@60、mode4=1644×3840@120；实测进程内均衡 `mActiveModeId=3 / peak-refresh-rate=60.00 Hz`，
+  性能 `peak-refresh-rate=120Hz`、`venom fps≈112`。桌面 overlay 上 `preferredRefreshRate`/`preferredDisplayModeId` 单独设置不生效（peak仍120Hz）；
+  Android 15+（本机 API37）增加 `View.setRequestedFrameRate(60)` 后有一次进入桌面实测 `peak-refresh-rate=60.00 Hz`，但在触摸唤醒后再次进入时观察到系统仍拉回120Hz
+  （launcher/系统触摸 boost）；因此 overlay 的刷新率请求是 best-effort，不能保证强制生效。桌宠帧率仍由 Choreographer 阈值控制。
+- `GameView` 改用 Choreographer.FrameCallback 定时 invalidate（不再用 `postInvalidateOnAnimation` 无限追120Hz），
+  支持 `dim` 状态切换；`MainActivity.onPause` 调用 `gameView.pauseTicking()`（停 Choreographer 注册 + 注销加速度计），
+  `onResume`/`resumeTicking()` 重启；普通后台/外部页面暂停 AudioReader（进桌宠保留麦克风），回前台再恢复。
+- `DesktopPetMode` 的 `DesktopTouchView` 回调触摸时间，Runner 在每次 VSYNC 按 `PowerPolicy.desktopIntervalNs()`
+  或 `desktopIdleIntervalNs()` 计算阈值；触摸后恢复 active cadence。
+- **原生渲染最大热点是清屏**：临时加计时（每隔180帧 log，随后已删除）测得 X1V 60fps 下
+  `Renderer::render` 的 `fillSprite` 清屏 6.78ms，整 native tick 7.5–8.0ms。`m5gfx_shim.h` 新增对齐 64-bit pattern store
+  `fillSpan16`（纯黑主题走 memset），清屏降到 2.0–2.2ms，整个 native tick 4.2–4.4ms（同一台 X1V；临时 instrumentation 已删净）。
+  这属于修掉原本 32-bit `memcpy` 循环的低效实现，不改变渲染语义；`field / tentacles+eye / outline` 合计约2–3ms。
+- 结构：新增 `PowerPolicy.kt`、`SymbolCatalog.kt`；`GameView` 常量 fallback 更新为258×603；调试台把符号区从 DEBUG 拆出；
+  DEBUG 增加性能按钮（状态刷新统一走 `refreshStatus()`）；`--ei power` 调试 extra 可切模式。
+
+#### v1.6.0 真机验证（Xperia 1 V / QV77007VFD，Android 17）
+
+- `adb install -r` v1.6.0 成功（versionCode=16 / versionName=1.6.0）。
+- 均衡：`peak-refresh-rate 60.00 Hz`、`mActiveModeId=3`、`VenomGameView frames=602 in 10.01s -> 60.1 fps`、`venom fps=60.0`；
+  `prof avg total=4.25ms`（清屏优化后、profiler 删除前）；dim 后/空载路径 fps 降到30fps（最终代码保留30s后dim降30fps）。
+- 省电30：`venom fps=30.0`、`VenomGameView frames=302 in 10.01s -> 30.2 fps`；
+  battery stats UID 估算（20s：均衡活跃0.272mAh vs 省电0.175mAh，相对值，不是 Scene 瓦数）。
+- 性能最高：`peak-refresh-rate 120Hz`、`venom fps=112.2`；120Hz档手机负载高属预期，适合需要高刷/游戏流畅时手动选。
+- 桌面：`desktop pet mode entered`；设置 API35 `setRequestedFrameRate` 后一次新进入测得 `peak-refresh-rate=60.00 Hz`（触摸唤醒后再次进入仍观察到120Hz，系统/桌面拉高）；20s 后 `venom fps≈30.2`；
+  触摸/返回应用恢复/退出与 `VenomDesktop` 日志正常。
+- 注意：`top` 的 `%CPU` 受调频影响（例如均衡60主线程+RenderThread仍会显示高占比），不能直接等同 Scene 功率；
+  本轮没有在 Scene 应用里读取7–8W的原始读数，只能报告帧率/刷新率/native计时/CPU占比的相对变化。RedMagic 与 OPPO 未接入本轮 v1.6.0 复测（上一版 v1.5.2 已验证过）。
+- 版本 v1.6.0 / versionCode 16；APK 与 GitHub Release 在发布时同步。
